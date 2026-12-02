@@ -54,45 +54,90 @@ export function validateCSRFToken(formData: FormData, request: Request): string 
   return `__Host-CSRF_TOKEN=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 }
 
+const STATE_TTL_SECONDS = 600;
+const CONSENTED_STATE_PREFIX = "__Host-CONSENTED_STATE_";
+
+interface StoredOAuthState {
+  oauthReqInfo: AuthRequest;
+  codeVerifier: string;
+}
+
+function base64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** RFC 7636 S256 challenge for a code_verifier. */
+export async function pkceChallenge(codeVerifier: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(codeVerifier));
+  return base64Url(new Uint8Array(hash));
+}
+
 /**
- * Store OAuth request info in KV, return a state token.
+ * Store OAuth request info plus an upstream PKCE verifier in KV. Returns the
+ * state token and the S256 challenge to send to SendSeven.
  */
 export async function createOAuthState(
   oauthReqInfo: AuthRequest,
   kv: KVNamespace
-): Promise<{ stateToken: string }> {
+): Promise<{ stateToken: string; codeChallenge: string }> {
   const stateToken = crypto.randomUUID();
-  await kv.put(
-    `oauth_state:${stateToken}`,
-    JSON.stringify(oauthReqInfo),
-    { expirationTtl: 600 }
-  );
-  return { stateToken };
+  const codeVerifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+  const record: StoredOAuthState = { oauthReqInfo, codeVerifier };
+  await kv.put(`oauth_state:${stateToken}`, JSON.stringify(record), {
+    expirationTtl: STATE_TTL_SECONDS,
+  });
+  return { stateToken, codeChallenge: await pkceChallenge(codeVerifier) };
+}
+
+/** SHA-256 hex digest of a state token. */
+async function stateDigest(stateToken: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(stateToken));
+  return Array.from(new Uint8Array(hash))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** One cookie per state, so parallel flows in one browser don't clobber each other. */
+function consentedStateCookieName(digest: string): string {
+  return `${CONSENTED_STATE_PREFIX}${digest.slice(0, 16)}`;
+}
+
+/** Constant-time string comparison. */
+export function timingSafeEqualStr(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  let diff = ab.length ^ bb.length;
+  const len = Math.max(ab.length, bb.length);
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
 }
 
 /**
- * Bind state token to session cookie for defense-in-depth.
+ * Bind state token to the browser that started the flow. Required at
+ * /callback, so every redirect to the consent page must set this cookie.
  */
 export async function bindStateToSession(
   stateToken: string
 ): Promise<{ setCookie: string }> {
-  const encoder = new TextEncoder();
-  const hash = await crypto.subtle.digest("SHA-256", encoder.encode(stateToken));
-  const digest = Array.from(new Uint8Array(hash))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-
-  const setCookie = `__Host-CONSENTED_STATE=${digest}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`;
+  const digest = await stateDigest(stateToken);
+  const setCookie = `${consentedStateCookieName(digest)}=${digest}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${STATE_TTL_SECONDS}`;
   return { setCookie };
 }
 
 /**
- * Validate OAuth state from callback: check KV + session cookie.
+ * Validate OAuth state from callback: KV entry plus the required session
+ * cookie. A failed binding check also deletes the state so it can't be
+ * replayed from the browser that does hold the cookie.
  */
 export async function validateOAuthState(
   request: Request,
   kv: KVNamespace
-): Promise<{ oauthReqInfo: AuthRequest; clearCookie: string }> {
+): Promise<{ oauthReqInfo: AuthRequest; codeVerifier: string; clearCookie: string }> {
   const url = new URL(request.url);
   const stateToken = url.searchParams.get("state");
 
@@ -100,35 +145,80 @@ export async function validateOAuthState(
     throw new OAuthError("invalid_request", "Missing state parameter");
   }
 
-  // Retrieve from KV
-  const stored = await kv.get(`oauth_state:${stateToken}`);
+  const stateKey = `oauth_state:${stateToken}`;
+  const stored = await kv.get(stateKey);
   if (!stored) {
     throw new OAuthError("invalid_request", "Invalid or expired state");
   }
 
-  // Verify session binding
-  const cookieHeader = request.headers.get("Cookie") || "";
-  const sessionDigest = parseCookie(cookieHeader, "__Host-CONSENTED_STATE");
+  const expectedDigest = await stateDigest(stateToken);
+  const cookieName = consentedStateCookieName(expectedDigest);
+  const sessionDigest = parseCookie(request.headers.get("Cookie") || "", cookieName);
 
-  if (sessionDigest) {
-    const encoder = new TextEncoder();
-    const hash = await crypto.subtle.digest("SHA-256", encoder.encode(stateToken));
-    const expectedDigest = Array.from(new Uint8Array(hash))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-
-    if (sessionDigest !== expectedDigest) {
-      throw new OAuthError("invalid_request", "State/session mismatch - possible CSRF");
-    }
+  if (!sessionDigest) {
+    await kv.delete(stateKey);
+    throw new OAuthError("invalid_request", "Missing session binding");
   }
 
-  // Delete from KV (one-time use)
-  await kv.delete(`oauth_state:${stateToken}`);
+  if (!timingSafeEqualStr(sessionDigest, expectedDigest)) {
+    await kv.delete(stateKey);
+    throw new OAuthError("invalid_request", "State/session mismatch - possible CSRF");
+  }
 
-  const oauthReqInfo = JSON.parse(stored) as AuthRequest;
-  const clearCookie = `__Host-CONSENTED_STATE=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+  await kv.delete(stateKey); // one-time use
 
-  return { oauthReqInfo, clearCookie };
+  const record = parseStoredState(stored);
+  if (!record) {
+    throw new OAuthError("invalid_request", "Invalid or expired state");
+  }
+  const clearCookie = `${cookieName}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+
+  return { oauthReqInfo: record.oauthReqInfo, codeVerifier: record.codeVerifier, clearCookie };
+}
+
+function parseStoredState(stored: string): StoredOAuthState | null {
+  try {
+    const record = JSON.parse(stored) as Partial<StoredOAuthState>;
+    if (!record?.oauthReqInfo || typeof record.codeVerifier !== "string") return null;
+    return record as StoredOAuthState;
+  } catch {
+    return null;
+  }
+}
+
+/** Read a pending OAuth state without consuming it; null if unknown or expired. */
+export async function peekOAuthState(
+  stateToken: string,
+  kv: KVNamespace
+): Promise<AuthRequest | null> {
+  const stored = await kv.get(`oauth_state:${stateToken}`);
+  return stored ? parseStoredState(stored)?.oauthReqInfo ?? null : null;
+}
+
+// ─── Signed approval-form state ──────────────────────────────────
+
+const FORM_STATE_PURPOSE = "authorize_form";
+
+/** HMAC-sign the approval form's oauthReqInfo so POST /authorize can trust it. */
+export async function signFormState(oauthReqInfo: AuthRequest, key: string): Promise<string> {
+  const payload = { p: FORM_STATE_PURPOSE, exp: Math.floor(Date.now() / 1000) + STATE_TTL_SECONDS, oauthReqInfo };
+  return signCookie(JSON.stringify(payload), key);
+}
+
+/** Verify a signed form state; null if unsigned, tampered, expired or malformed. */
+export async function verifyFormState(encoded: string, key: string): Promise<AuthRequest | null> {
+  try {
+    const payload = JSON.parse(await verifySignedCookie(encoded, key)) as {
+      p?: string;
+      exp?: number;
+      oauthReqInfo?: AuthRequest;
+    };
+    if (payload.p !== FORM_STATE_PURPOSE) return null;
+    if (typeof payload.exp !== "number" || payload.exp < Math.floor(Date.now() / 1000)) return null;
+    return payload.oauthReqInfo?.clientId ? payload.oauthReqInfo : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -152,20 +242,9 @@ export async function isClientApproved(
   }
 }
 
-// ─── Known Redirect Hosts (consent-phishing UX only) ─────────────
-//
-// This list is display-only. It is NOT a security boundary: DCR stays
-// open (the MCP spec requires it, and Claude.ai/ChatGPT/Claude Code/Cursor
-// all self-register with no allowlist), and @cloudflare/workers-oauth-provider
-// already validates redirect_uri against the client's own registered URIs
-// regardless of what's below.
-//
-// The only purpose of this list is to decide whether the /authorize approval
-// page shows a "Verified" badge or an "Unverified" warning next to the
-// client name, so a client that registers itself as "Claude" with an
-// evil.com callback looks visibly different from the real thing. Adding a
-// host here only removes the warning banner for it — never gate any
-// functionality on membership in this set.
+// ─── Known Redirect Hosts ────────────────────────────────────────
+// Display-only ("Verified" badge vs. warning). Not a security boundary:
+// never gate functionality on membership in this set.
 const KNOWN_REDIRECT_HOSTS = new Set([
   "claude.ai",
   "claude.com",
@@ -173,9 +252,7 @@ const KNOWN_REDIRECT_HOSTS = new Set([
   "chat.openai.com",
 ]);
 
-// Loopback callbacks (CLI/desktop clients like Claude Code, Cursor, and
-// other local MCP clients bind an ephemeral port on localhost for the OAuth
-// redirect) are always "known" regardless of port.
+// Local CLI/desktop clients use an ephemeral loopback port; any port counts as known.
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
   return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
@@ -186,10 +263,8 @@ export function isKnownRedirectHost(hostname: string): boolean {
 }
 
 /**
- * Parse a redirect_uri for display on the approval page: the hostname to
- * show the user, plus the port when it's a loopback address (the port is
- * the only thing distinguishing one local CLI tool's callback from
- * another). Falls back to showing the raw string if the URI doesn't parse.
+ * Describe a redirect_uri for display: hostname (plus port for loopback) and
+ * whether it is a known host. Falls back to the raw string if unparsable.
  */
 export function describeRedirectDestination(redirectUri: string): { host: string; known: boolean } {
   try {
@@ -205,17 +280,8 @@ export function describeRedirectDestination(redirectUri: string): { host: string
 // ─── Registered-Client TTL (DCR spam control) ────────────────────
 
 /**
- * Make a freshly-registered client permanent by re-storing its KV record
- * without an expiration. Call this once a client actually completes the
- * OAuth flow (see auth-handler.ts's /callback).
- *
- * New client records are given a short TTL at registration time (see
- * index.ts's POST /register wrapper) so clients that never come back to
- * finish authorizing — registration spam/scanners — expire on their own.
- * A `put` with no `expirationTtl` fully replaces the KV entry including any
- * previously-set TTL, so this is safe to call on every successful callback,
- * including for clients registered before this change (which never had a
- * TTL to begin with — this is a harmless no-op re-put for them).
+ * Clear the registration-time TTL on a client once it completes the OAuth
+ * flow (a `put` without `expirationTtl` replaces the TTL). Idempotent.
  */
 export async function persistApprovedClient(clientId: string, kv: KVNamespace): Promise<void> {
   const key = `client:${clientId}`;
@@ -258,7 +324,12 @@ export async function addApprovedClient(
 
 function parseCookie(header: string, name: string): string | null {
   const match = header.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
-  return match ? decodeURIComponent(match[1]) : null;
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
 }
 
 async function signCookie(data: string, key: string): Promise<string> {

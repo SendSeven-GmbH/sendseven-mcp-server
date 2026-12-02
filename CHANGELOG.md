@@ -6,6 +6,19 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- Fixed an OAuth authorization-code injection in the `/callback` handler. The `__Host-CONSENTED_STATE` session-binding cookie was only checked when present, so a pending authorization started in one browser could be completed by a different, signed-in browser. An attacker could send a victim a SendSeven consent link for the attacker's own registered MCP client and receive an MCP grant for the victim's account. `/callback` now rejects any request without the cookie (`400 invalid_request`, "Missing session binding"), compares the digest in constant time, and discards the pending state after any failed check so it cannot be replayed. Reported by kta1kri (https://github.com/kta1kri). Thank you!
+- The consent redirect from `POST /authorize` now keeps both the approved-clients cookie and the session-binding cookie. Before, one of them was silently dropped.
+- The session binding is now one `__Host-CONSENTED_STATE_<id>` cookie per pending authorization, so several connections can be authorized in parallel from the same browser. Only the completed one is cleared. A malformed binding cookie is treated as missing (rejected), not as a server error.
+- The upstream leg to SendSeven now uses PKCE (S256). A fresh `code_verifier` is stored with each pending authorization and sent on the token exchange, so an intercepted SendSeven authorization code cannot be redeemed.
+- The approval form's request data is HMAC-signed and expires after 10 minutes. `POST /authorize` rejects unsigned, tampered or expired form state with 400. Only `response_type=code` is accepted.
+- The approval page sends `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` to prevent clickjacking.
+
+### Added
+
+- `GET /authorize/client-info?state=<state>` returns `{ client_name, redirect_host, verified }` for a pending authorization. It does not consume the state. The SendSeven consent page uses it to show which MCP client and destination the user is actually authorizing. CORS is limited to the consent page origin, and responses send `Cache-Control: no-store`.
+
 ## [1.7.0] - Release
 
 - Version aligned with the other SendSeven integrations (n8n, Zapier, Make.com); 1.2.0 was never released.

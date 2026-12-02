@@ -24,9 +24,12 @@ import {
   generateCSRFProtection,
   isClientApproved,
   OAuthError,
+  peekOAuthState,
   persistApprovedClient,
+  signFormState,
   validateCSRFToken,
   validateOAuthState,
+  verifyFormState,
 } from "./workers-oauth-utils.js";
 
 const app = new Hono<{ Bindings: Env & { OAUTH_PROVIDER: OAuthHelpers } }>();
@@ -35,19 +38,13 @@ const app = new Hono<{ Bindings: Env & { OAUTH_PROVIDER: OAuthHelpers } }>();
 
 app.get("/authorize", async (c) => {
   try {
-    // parseAuthRequest THROWS a plain Error when the client_id is not
-    // registered with this provider ("Invalid client...") or the redirect_uri
-    // does not match. Without this try/catch that surfaced as an opaque
-    // Cloudflare "Internal Server Error" (500). Per RFC 6749 §4.1.2.1 an
-    // unknown client / bad redirect_uri must NOT redirect — return 400.
+    // Unknown client / bad redirect_uri must not redirect (RFC 6749 §4.1.2.1): return 400.
     let oauthReqInfo;
     try {
       oauthReqInfo = await c.env.OAUTH_PROVIDER.parseAuthRequest(c.req.raw);
     } catch (parseError: unknown) {
       const msg = parseError instanceof Error ? parseError.message : "Invalid authorization request";
       console.error("authorize: parseAuthRequest failed:", msg);
-      // Clients that receive invalid_client are expected to re-run dynamic
-      // client registration (/register) and retry with a fresh client_id.
       return c.text(
         `Invalid authorization request: ${msg}\n\n` +
           "If you configured this connection with a fixed client_id, remove it " +
@@ -62,17 +59,20 @@ app.get("/authorize", async (c) => {
     if (!clientId) {
       return c.text("Invalid request", 400);
     }
-
-    // If client is already approved, skip the dialog
-    if (await isClientApproved(c.req.raw, clientId, c.env.COOKIE_ENCRYPTION_KEY)) {
-      const { stateToken } = await createOAuthState(oauthReqInfo, c.env.OAUTH_KV);
-      const { setCookie: sessionCookie } = await bindStateToSession(stateToken);
-      // Already-approved clients get all default skills
-      const defaultScopes = scopesForSkills(SKILL_GROUPS.filter(g => g.default).map(g => g.id));
-      return redirectToSendSeven(c.req.raw, stateToken, c.env, { "Set-Cookie": sessionCookie }, defaultScopes);
+    if (oauthReqInfo.responseType !== "code") {
+      return c.text("Unsupported response_type: only \"code\" is allowed", 400);
     }
 
-    // Show approval dialog for first-time connections
+    // Already approved: skip the dialog and use the default skills
+    if (await isClientApproved(c.req.raw, clientId, c.env.COOKIE_ENCRYPTION_KEY)) {
+      const pending = await createOAuthState(oauthReqInfo, c.env.OAUTH_KV);
+      const { setCookie: sessionCookie } = await bindStateToSession(pending.stateToken);
+      const defaultScopes = scopesForSkills(SKILL_GROUPS.filter(g => g.default).map(g => g.id));
+      const headers = new Headers();
+      headers.append("Set-Cookie", sessionCookie);
+      return redirectToSendSeven(c.req.raw, pending, c.env, headers, defaultScopes);
+    }
+
     const { token: csrfToken, setCookie } = generateCSRFProtection();
     const client = await c.env.OAUTH_PROVIDER.lookupClient(clientId);
 
@@ -85,7 +85,7 @@ app.get("/authorize", async (c) => {
       clientName,
       redirectDestination,
       setCookie,
-      state: { oauthReqInfo },
+      encodedState: await signFormState(oauthReqInfo, c.env.COOKIE_ENCRYPTION_KEY),
     });
   } catch (error: unknown) {
     if (error instanceof OAuthError) return error.toResponse();
@@ -105,40 +105,117 @@ app.post("/authorize", async (c) => {
       return c.text("Missing state in form data", 400);
     }
 
-    let state: { oauthReqInfo?: AuthRequest };
-    try {
-      state = JSON.parse(atob(encodedState));
-    } catch {
+    const oauthReqInfo = await verifyFormState(encodedState, c.env.COOKIE_ENCRYPTION_KEY);
+    if (!oauthReqInfo) {
       return c.text("Invalid state data", 400);
     }
-
-    if (!state.oauthReqInfo?.clientId) {
-      return c.text("Invalid request", 400);
+    if (oauthReqInfo.responseType !== "code") {
+      return c.text("Unsupported response_type: only \"code\" is allowed", 400);
     }
 
-    // Extract selected skills and compute scopes
     const selectedSkills = formData.getAll("skills").map(String);
     const computedScopes = scopesForSkills(selectedSkills);
 
     const approvedCookie = await addApprovedClient(
       c.req.raw,
-      state.oauthReqInfo.clientId,
+      oauthReqInfo.clientId,
       c.env.COOKIE_ENCRYPTION_KEY
     );
 
-    const { stateToken } = await createOAuthState(state.oauthReqInfo, c.env.OAUTH_KV);
-    const { setCookie: sessionCookie } = await bindStateToSession(stateToken);
+    const pending = await createOAuthState(oauthReqInfo, c.env.OAUTH_KV);
+    const { setCookie: sessionCookie } = await bindStateToSession(pending.stateToken);
 
+    // Keep as Headers: a plain object would collapse the two Set-Cookie entries.
     const headers = new Headers();
     headers.append("Set-Cookie", approvedCookie);
     headers.append("Set-Cookie", sessionCookie);
 
-    // Redirect to SendSeven with only the computed scopes
-    return redirectToSendSeven(c.req.raw, stateToken, c.env, Object.fromEntries(headers), computedScopes);
+    return redirectToSendSeven(c.req.raw, pending, c.env, headers, computedScopes);
   } catch (error: unknown) {
     if (error instanceof OAuthError) return error.toResponse();
     const msg = error instanceof Error ? error.message : "Unknown error";
     return c.text(`Internal server error: ${msg}`, 500);
+  }
+});
+
+// ─── Consent-page client info ───────────────────────────────────
+// Lets the SendSeven consent page show which MCP client a pending state
+// belongs to. Read-only: the state is not consumed.
+
+const CLIENT_INFO_MAX_NAME = 100;
+const STATE_TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function consentOrigins(env: Env): Set<string> {
+  const origins = new Set<string>();
+  try {
+    origins.add(new URL(env.SENDSEVEN_CONSENT_URL).origin);
+  } catch {
+  }
+  return origins;
+}
+
+function clientInfoHeaders(request: Request, env: Env): Headers {
+  const headers = new Headers({
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    Vary: "Origin",
+  });
+  const origin = request.headers.get("Origin");
+  if (origin && consentOrigins(env).has(origin)) {
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Access-Control-Allow-Methods", "GET");
+    headers.set("Access-Control-Max-Age", "600");
+  }
+  return headers;
+}
+
+function truncateClientName(name: string): string {
+  const clean = name.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
+  const chars = Array.from(clean);
+  return chars.length > CLIENT_INFO_MAX_NAME ? chars.slice(0, CLIENT_INFO_MAX_NAME - 1).join("") + "\u2026" : clean;
+}
+
+app.options("/authorize/client-info", (c) => {
+  return new Response(null, { status: 204, headers: clientInfoHeaders(c.req.raw, c.env) });
+});
+
+app.get("/authorize/client-info", async (c) => {
+  const headers = clientInfoHeaders(c.req.raw, c.env);
+  const notFound = () =>
+    new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers });
+
+  try {
+    const state = c.req.query("state") || "";
+    if (!STATE_TOKEN_RE.test(state)) return notFound();
+
+    const oauthReqInfo = await peekOAuthState(state, c.env.OAUTH_KV);
+    if (!oauthReqInfo?.clientId || !oauthReqInfo.redirectUri) return notFound();
+
+    const client = (await c.env.OAUTH_PROVIDER.lookupClient(oauthReqInfo.clientId)) as
+      | (Record<string, unknown> & { redirectUris?: string[] })
+      | null;
+    if (!client) return notFound();
+
+    // State comes from the POST /authorize form, so only trust registered redirect URIs.
+    if (!Array.isArray(client.redirectUris) || !client.redirectUris.includes(oauthReqInfo.redirectUri)) {
+      return notFound();
+    }
+
+    const clientName = truncateClientName(String(client.clientName ?? client.name ?? "AI Assistant")) || "AI Assistant";
+    const destination = describeRedirectDestination(oauthReqInfo.redirectUri);
+
+    return new Response(
+      JSON.stringify({
+        client_name: clientName,
+        redirect_host: destination.host,
+        verified: destination.known,
+      }),
+      { status: 200, headers }
+    );
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Unknown error";
+    console.error("authorize/client-info failed:", msg);
+    return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers });
   }
 });
 
@@ -147,11 +224,13 @@ app.post("/authorize", async (c) => {
 app.get("/callback", async (c) => {
   let oauthReqInfo: AuthRequest;
   let clearCookie: string;
+  let codeVerifier: string;
 
   try {
     const result = await validateOAuthState(c.req.raw, c.env.OAUTH_KV);
     oauthReqInfo = result.oauthReqInfo;
     clearCookie = result.clearCookie;
+    codeVerifier = result.codeVerifier;
   } catch (error: unknown) {
     if (error instanceof OAuthError) return error.toResponse();
     return c.text("Internal server error", 500);
@@ -161,7 +240,6 @@ app.get("/callback", async (c) => {
     return c.text("Invalid OAuth request data", 400);
   }
 
-  // Check for errors from SendSeven
   const errorParam = c.req.query("error");
   if (errorParam) {
     const errorDesc = c.req.query("error_description") || errorParam;
@@ -173,7 +251,6 @@ app.get("/callback", async (c) => {
     return c.text("Missing authorization code", 400);
   }
 
-  // Exchange authorization code for tokens with SendSeven
   const authUrl = c.env.SENDSEVEN_AUTH_URL.replace(/\/+$/, "");
   const callbackUrl = new URL("/callback", c.req.url).href;
 
@@ -183,6 +260,7 @@ app.get("/callback", async (c) => {
     client_id: c.env.SENDSEVEN_OAUTH_CLIENT_ID,
     client_secret: c.env.SENDSEVEN_OAUTH_CLIENT_SECRET,
     redirect_uri: callbackUrl,
+    code_verifier: codeVerifier,
   });
 
   const tokenResponse = await fetch(`${authUrl}/token`, {
@@ -205,26 +283,19 @@ app.get("/callback", async (c) => {
     id_token?: string;
   };
 
-  // Decode JWT access token to get user info
   const claims = decodeJwtPayload(tokens.access_token);
   const userId = (claims.sub as string) || "";
   const tenantId = (claims.tenant_id as string) || "";
   const email = (claims.email as string) || "";
   const scopes = (tokens.scope || "").split(" ").filter(Boolean);
 
-  // Compute token expiry from JWT 'exp' claim, or default to 1 hour
   const tokenExpiresAt = typeof claims.exp === "number"
     ? claims.exp
     : Math.floor(Date.now() / 1000) + (tokens.expires_in || 3600);
 
-  // This client just completed a real OAuth flow, so it's no longer an
-  // "unused" registration — clear the TTL set at POST /register time (see
-  // register-guard.ts) so it doesn't expire out from under an active
-  // connection. Harmless no-op for clients registered before this change,
-  // which never had a TTL to begin with.
+  // Client completed a real flow: drop the registration-spam TTL.
   await persistApprovedClient(oauthReqInfo.clientId, c.env.OAUTH_KV);
 
-  // Complete the OAuth flow - OAuthProvider issues its own tokens
   const { redirectTo } = await c.env.OAUTH_PROVIDER.completeAuthorization({
     request: oauthReqInfo,
     userId,
@@ -253,18 +324,12 @@ app.get("/callback", async (c) => {
 
 // ─── Helpers ────────────────────────────────────────────────────
 
-/**
- * Redirect to SendSeven's frontend consent page.
- *
- * Goes directly to app.sendseven.com/oauth/consent (like Zapier does),
- * NOT through api.sendseven.com/api/v1/oauth-apps/authorize.
- * The frontend handles auth and displays the consent screen.
- */
+/** Redirect to SendSeven's frontend consent page (SENDSEVEN_CONSENT_URL). */
 function redirectToSendSeven(
   request: Request,
-  stateToken: string,
+  pending: { stateToken: string; codeChallenge: string },
   workerEnv: Env,
-  headers: Record<string, string> = {},
+  headers: Headers = new Headers(),
   scopes?: string[]
 ): Response {
   const consentUrl = workerEnv.SENDSEVEN_CONSENT_URL.replace(/\/+$/, "");
@@ -275,12 +340,13 @@ function redirectToSendSeven(
   url.searchParams.set("redirect_uri", callbackUrl);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("scope", (scopes || scopesForSkills(SKILL_GROUPS.filter(g => g.default).map(g => g.id))).join(" "));
-  url.searchParams.set("state", stateToken);
+  url.searchParams.set("state", pending.stateToken);
+  url.searchParams.set("code_challenge", pending.codeChallenge);
+  url.searchParams.set("code_challenge_method", "S256");
 
-  return new Response(null, {
-    status: 302,
-    headers: { ...headers, Location: url.toString() },
-  });
+  const out = new Headers(headers);
+  out.set("Location", url.toString());
+  return new Response(null, { status: 302, headers: out });
 }
 
 /**
@@ -327,10 +393,9 @@ function renderApprovalPage(
     clientName: string;
     redirectDestination: { host: string; known: boolean };
     setCookie: string;
-    state: { oauthReqInfo: AuthRequest };
+    encodedState: string;
   }
 ): Response {
-  const encodedState = btoa(JSON.stringify(opts.state));
 
   const skillCheckboxes = SKILL_GROUPS.map((group) => `
     <label class="skill-row${group.default ? " checked" : ""}">
@@ -497,7 +562,7 @@ function renderApprovalPage(
       <div class="section-label">Select capabilities</div>
       <form method="POST" action="/authorize" id="approveForm">
         <input type="hidden" name="csrf_token" value="${opts.csrfToken}">
-        <input type="hidden" name="state" value="${sanitize(encodedState)}">
+        <input type="hidden" name="state" value="${sanitize(opts.encodedState)}">
         <div class="skills">${skillCheckboxes}</div>
         <p class="error-msg" id="errorMsg">Please select at least one capability.</p>
         <button type="submit" class="btn-primary" id="connectBtn">
@@ -543,6 +608,8 @@ function renderApprovalPage(
     headers: {
       "Content-Type": "text/html",
       "Set-Cookie": opts.setCookie,
+      "X-Frame-Options": "DENY",
+      "Content-Security-Policy": "frame-ancestors 'none'",
     },
   });
 }
