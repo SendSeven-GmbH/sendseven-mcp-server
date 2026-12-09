@@ -84,7 +84,7 @@ capability group(s) you select are ever requested — see
 
 Users can only grant scopes they have permission for. For example, a Support Agent without `campaigns:create` will get a token without that scope, and campaign tools won't be available.
 
-A tool whose permission was not granted when you connected is not offered. The always-available `check_permissions` tool lists granted and missing capabilities, and a call that is denied returns `permission_missing` (reconnect and approve the capability) or, when your role is the cause, `forbidden` (ask a workspace admin).
+A tool whose permission was not granted when you connected is not offered. The always-available `check_permissions` tool lists granted and missing capabilities, and a call that is denied returns `permission_missing` (reconnect and approve the capability) or, when your role is the cause, `forbidden` (ask a tenant admin).
 
 ### Revoking Access
 

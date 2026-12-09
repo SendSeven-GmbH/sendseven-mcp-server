@@ -67,7 +67,49 @@ const knowledgeSourceIn = z.object({
   is_enabled: z.boolean().optional(),
 });
 
+const rulesListIn = (kind: string) =>
+  z.array(z.string().max(300)).max(20).optional().describe(
+    `${kind} rules for the agent: up to 20 short single-line rules, each max 300 characters, no empty entries, no duplicates (case-insensitive). Sent as the full list: it replaces the existing list.`
+  );
+
+const idleFollowupIn = z
+  .object({
+    enabled: z.boolean().optional().describe("Master switch (default off)"),
+    after_minutes: z.number().int().min(5).max(1439).optional().describe("Quiet time before the nudge, 5-1439 minutes"),
+    message_mode: z.enum(["generated", "fixed"]).optional().describe("generated: the agent writes a short nudge in the conversation language; fixed: use fixed_texts"),
+    fixed_texts: z.record(z.string().max(300)).optional().describe("language code -> nudge text (max 300 chars each). Required (non-empty, incl. the agent's default language) when message_mode is fixed."),
+    then: z
+      .object({
+        action: z.enum(["close", "tag"]).optional().describe("close the conversation, or tag it and keep it open"),
+        after_hours: z.number().int().min(1).max(72).optional().describe("Hours after the nudge before the action runs, 1-72"),
+        send_transcript: z.boolean().optional().describe("Email the transcript on close (default false)"),
+        summarize: z.boolean().optional().describe("Summarize on close (default true)"),
+        tag_id: z.string().nullable().optional().describe("Tag id (see list_tags); required when action is tag"),
+      })
+      .optional()
+      .describe("What happens if the customer stays silent after the nudge"),
+  })
+  .describe("Idle follow-up: nudge a silent customer once, then close or tag the conversation. The nudge is only sent while the channel's reply window is open. Partial: send only the keys you change (then merges per key, fixed_texts is replaced as a whole); null turns it off and restores the defaults.");
+
+const skillFileIn = z.object({
+  id: z.string().optional().describe("Existing entry id (f_ + 8 hex) from the skill; omit for a new file"),
+  attachment_id: z.string().describe("Media gallery / attachment id belonging to this tenant"),
+  title: z.string().describe("Short title, 1-80 chars"),
+  when_to_send: z.string().max(300).describe("When the agent should send this file, max 300 chars"),
+  language: z.string().optional().describe("BCP-47 language the file is in, e.g. en"),
+});
+
+const skillFormIn = z.object({
+  id: z.string().optional().describe("Existing entry id (w_ + 8 hex) from the skill; omit for a new form"),
+  flow_definition_id: z.string().describe("Published WhatsApp Flow definition id of this tenant (needs the WhatsApp Flows plan feature)"),
+  purpose: z.string().max(300).optional().describe("What the form is for, max 300 chars"),
+});
+
 const agentFieldsIn = {
+  do_rules: rulesListIn("Do"),
+  dont_rules: rulesListIn("Don't"),
+  choices_enabled: z.boolean().optional().describe("Allow the agent to send buttons and lists to offer choices (default true)"),
+  idle_followup: idleFollowupIn.nullable().optional(),
   persona: z.string().optional().describe("Who the agent is: name, role, tone. Max ~20k chars."),
   instructions: z.string().optional().describe("What the agent does and must never do."),
   display_name: z.string().optional().describe("Name shown to customers"),
@@ -147,6 +189,18 @@ function compact(o: Json): Json {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 }
 
+/** test_agent: the backend's handoff object (what the live turn WOULD do), or null. */
+function testHandoff(v: unknown): Record<string, unknown> | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const h = asRecord(v);
+  return {
+    ...h,
+    reason: nn(str(h.reason)), source: nn(str(h.source)), trigger: nn(str(h.trigger)),
+    tag_id: nn(str(h.tag_id)), tag_name: nn(str(h.tag_name)),
+    summary: nn(str(h.summary)), internal_note: nn(str(h.internal_note)),
+  };
+}
+
 function documentFromParams(p: Record<string, unknown>): Json {
   return compact({
     persona: p.persona,
@@ -159,6 +213,10 @@ function documentFromParams(p: Record<string, unknown>): Json {
     handoff_config: p.handoff_config,
     escalation: p.escalation,
     max_credits_per_conversation: p.max_credits_per_conversation,
+    do_rules: p.do_rules,
+    dont_rules: p.dont_rules,
+    choices_enabled: p.choices_enabled,
+    idle_followup: p.idle_followup,
   });
 }
 
@@ -172,7 +230,7 @@ export function registerAgentBuilderTools(server: McpServer, ctx: ToolContext): 
   server.registerTool(
     "list_agents",
     {
-      description: `List the workspace's Conversational Agents (AI agents that answer customers). Shows whether each is active and whether it has ever been published. Conversational Agents need the Professional plan or higher.`,
+      description: `List the tenant's Conversational Agents (AI agents that answer customers). Shows whether each is active and whether it has ever been published. Conversational Agents need the Professional plan or higher.`,
       inputSchema: {
         search: z.string().optional().describe("Filter by name"),
         page: z.number().optional(),
@@ -320,10 +378,16 @@ To change linked skills or knowledge use set_agent_skills / set_agent_knowledge_
       {
         description: `Run one test turn against an agent. Nothing is sent to any customer. By default tests the DRAFT. Reports the reply, which skills loaded, tool calls and the AI credits the turn used (credits.would_bill; the first 500 test turns per day are free on paid plans, trials debit trial AI credits). Max 20 turns per minute.
 
-To continue a conversation pass the previous turns in history and send the returned state back.`,
+To continue a conversation pass the previous turns in history and send the returned state back.
+
+Replies have a kind: text, choices (options + message_ref), file, or form (form_id + fields). To simulate the customer tapping an option send choice {message_ref, option_id} (message may be ""); to simulate a submitted form send form_response {form_id, values}.
+
+When the turn hands off to the team (outcome handoff), "handoff" shows what the live agent WOULD do (a test never tags or writes notes): reason, source (model = the agent chose to hand off, rule = a handoff keyword / max turns / repeated fallbacks / credit limit, goal, grounding = fact check), trigger (the rule that fired, e.g. keyword:refund), tag_id + tag_name (the department tag that would be added) and internal_note (the note text the team would see; null when none is written). Show the tag and the note to the user so they can check their skills. "handoff" is null when there was no handoff.`,
         inputSchema: {
           agent_id: z.string(),
-          message: z.string().describe("What the customer says"),
+          message: z.string().describe("What the customer says (may be empty with choice or form_response)"),
+          choice: z.object({ message_ref: z.string(), option_id: z.string() }).optional().describe("Simulated tap on an option of an earlier choices reply"),
+          form_response: z.object({ form_id: z.string(), values: z.record(z.unknown()) }).optional().describe("Simulated submit of an earlier form reply"),
           history: z.array(z.object({ role: z.enum(["user", "agent"]), text: z.string() })).optional(),
           state: z.record(z.unknown()).optional().describe("state from the previous test_agent result"),
           skill_slug: z.string().optional().describe("Force-load this skill"),
@@ -331,9 +395,12 @@ To continue a conversation pass the previous turns in history and send the retur
           config: z.enum(["draft", "live"]).optional().describe("Default draft"),
         },
         outputSchema: {
-          replies: z.array(z.object({ text: nStr })), outcome: nStr, model: nStr,
+          replies: z.array(z.object({ kind: nStr, text: nStr }).passthrough()), outcome: nStr, model: nStr,
           skills_loaded: nArr, tool_calls: nArr, credits: nObj, credits_this_turn: nNum,
           state: nObj, turn_id: nStr, goal_progress: nObj, tested_config: nStr,
+          handoff: z.object({
+            reason: nStr, source: nStr, trigger: nStr, tag_id: nStr, tag_name: nStr, summary: nStr, internal_note: nStr,
+          }).passthrough().nullable().optional(),
         },
         annotations: { title: "Test Agent", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       },
@@ -342,13 +409,16 @@ To continue a conversation pass the previous turns in history and send the retur
           if (!can(ctx, "automation:update")) return permissionMissing(["automation:update"], "test agents");
           const r = asRecord(
             await makeClient(ctx).call("POST", `${AGENTS}/${encodeURIComponent(p.agent_id)}/test`, {
-              body: compact({ message: p.message, history: p.history, state: p.state, skill_slug: p.skill_slug, channel_type: p.channel_type, config: p.config ?? "draft" }),
+              body: compact({ message: p.message, history: p.history, state: p.state, skill_slug: p.skill_slug, channel_type: p.channel_type, config: p.config ?? "draft", choice: p.choice, form_response: p.form_response }),
             })
           );
           const credits = asRecord(r.credits);
           const would = typeof credits.would_bill === "number" ? credits.would_bill : typeof credits.messages === "number" ? credits.messages : null;
           return wrapStructured({
-            replies: (Array.isArray(r.replies) ? r.replies : []).map((x) => ({ text: nn(str(asRecord(x).text)) })),
+            replies: (Array.isArray(r.replies) ? r.replies : []).map((x) => {
+              const rep = asRecord(x);
+              return { ...rep, kind: str(rep.kind) ?? "text", text: nn(str(rep.text)) };
+            }),
             outcome: nn(str(r.outcome)), model: nn(str(r.model)),
             skills_loaded: Array.isArray(r.skills_loaded) ? r.skills_loaded : [],
             tool_calls: Array.isArray(r.tool_calls) ? r.tool_calls : [],
@@ -356,6 +426,7 @@ To continue a conversation pass the previous turns in history and send the retur
             state: asRecord(r.state), turn_id: nn(str(r.turn_id)),
             goal_progress: r.goal_progress && typeof r.goal_progress === "object" ? asRecord(r.goal_progress) : null,
             tested_config: nn(str(r.tested_config) ?? str(r.config) ?? p.config ?? "draft"),
+            handoff: testHandoff(r.handoff),
           });
         })
     );
@@ -522,12 +593,15 @@ function registerSkillTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "upsert_skill",
     {
-      description: `Create a skill, or update it if the slug (or skill_id) already exists. A skill is a reusable instruction set an agent follows. Every content change (title, description, body, tool_allowlist, goal, attachment_instruction) creates a NEW immutable version; agents that follow the current version use it on their next turn. Nothing is lost: see manage_skill_versions to list or restore.
+      description: `Create a skill, or update it if the slug (or skill_id) already exists. A skill is a reusable instruction set an agent follows. Every content change (title, description, body, tool_allowlist, goal, attachment_instruction, do_rules, dont_rules, files, forms) creates a NEW immutable version; agents that follow the current version use it on their next turn. Nothing is lost: see manage_skill_versions to list or restore.
 
 Fields:
 - title (required on create), description (required on create; says WHEN to use the skill, the agent decides from it), body (the instructions, <=20k chars).
 - default_mode: always_on (foundation: facts, tone, rules), model_selected (default), flow_only.
 - goal (optional): collect structured answers and run completion actions. Read the resource sendseven://guides/skills-and-goals for the shape; invalid goals return the exact errors. Bind outputs to contact custom fields (manage_custom_fields) so answers are saved.
+- do_rules / dont_rules (optional): up to 20 short single-line rules each, max 300 characters per rule, no duplicates. They are sent as the full list (replace).
+- files (optional, max 20): files the agent may send: [{attachment_id, title (1-80), when_to_send (<=300 chars), language?}]. Attachments must belong to this tenant.
+- forms (optional, max 10): published WhatsApp Flows the agent may send: [{flow_definition_id, purpose? (<=300 chars)}]. Needs the WhatsApp Flows plan feature.
 - slug: lowercase letters, digits, - or _; derived from the title when omitted. It cannot change later.`,
       inputSchema: {
         skill_id: z.string().optional().describe("Update this skill"),
@@ -539,6 +613,10 @@ Fields:
         tool_allowlist: z.array(z.string()).nullable().optional().describe("Allowed tools (search_knowledge, web_search, handoff, set_state, load_skill, complete_task); null = all"),
         goal: z.record(z.unknown()).nullable().optional().describe("Skill goal object; null removes the goal; omit to keep"),
         attachment_instruction: z.object({ preset: z.enum(["read_text", "describe", "context", "custom"]), custom_text: z.string().nullable().optional() }).nullable().optional(),
+        do_rules: rulesListIn("Do"),
+        dont_rules: rulesListIn("Don't"),
+        files: z.array(skillFileIn).max(20).optional().describe("Files the agent may send (max 20); full list, replaces the existing one"),
+        forms: z.array(skillFormIn).max(10).optional().describe("WhatsApp Flow forms the agent may send (max 10); full list, replaces the existing one"),
         is_archived: z.boolean().optional(),
       },
       outputSchema: { skill: skillSchema, action: z.enum(["created", "updated", "unchanged"]), version_created: z.boolean() },
@@ -560,6 +638,7 @@ Fields:
         const content = compact({
           title: p.title, description: p.description, body: p.body, default_mode: p.default_mode,
           tool_allowlist: p.tool_allowlist, goal: p.goal, attachment_instruction: p.attachment_instruction, is_archived: p.is_archived,
+          do_rules: p.do_rules, dont_rules: p.dont_rules, files: p.files, forms: p.forms,
         });
         if (existing && existing.id) {
           if (!can(ctx, "automation:update")) return permissionMissing(["automation:update"], "update skills");

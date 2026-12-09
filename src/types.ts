@@ -334,6 +334,8 @@ export interface WhatsAppTemplate {
   category: string;
   status: string;
   quality_score?: string;
+  /** Meta's rejection reason code (e.g. INCORRECT_CATEGORY, INVALID_FORMAT); null unless status is REJECTED. */
+  rejected_reason?: string | null;
   header_type?: string;
   header_text?: string;
   body_text?: string;

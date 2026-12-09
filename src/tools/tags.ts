@@ -19,7 +19,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
   if (hasTagRead) {
     server.tool(
       "list_tags",
-      `List all tags in your workspace. Tags are color-coded labels you can apply to conversations and contacts for organization and filtering.
+      `List all tags in your tenant. Tags are color-coded labels you can apply to conversations and contacts for organization and filtering.
 
 Examples:
 - "Show all tags" → list_tags()

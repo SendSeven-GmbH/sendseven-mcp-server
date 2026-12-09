@@ -221,7 +221,7 @@ describe("permission errors", () => {
     const err = await holds.call("POST", "/flows/validate", { body: {} }).catch((e) => e);
     const mcp = err.toMcpError().error;
     expect(mcp.code).toBe("forbidden");
-    expect(mcp.suggestion).toContain("workspace admin");
+    expect(mcp.suggestion).toContain("tenant admin");
     expect(mcp.suggestion).not.toContain("Reconnect");
   });
 
@@ -259,7 +259,7 @@ describe("permission errors", () => {
     const c = await connect(mkCtx());
     const r = await call(c, "manage_custom_fields", { action: "create", name: "X", key: "x", field_type: "text" });
     expect(r.data.error.code).toBe("forbidden");
-    expect(r.data.error.suggestion).toContain("workspace admin");
+    expect(r.data.error.suggestion).toContain("tenant admin");
   });
 
   it("check_permissions is registered even with NO builder scopes, while the builder tools are not", async () => {
@@ -294,6 +294,37 @@ describe("test_agent", () => {
     expect(data.credits_this_turn).toBe(2);
     expect(data.replies[1].text).toBe("Hi");
     expect(data.replies[0].text).toBeNull();
+    expect(data.handoff).toBeNull();
+  });
+
+  it("passes the handoff (tag that would be applied + internal note) through, in structured content and text", async () => {
+    const handoff = {
+      reason: "keyword", source: "rule", trigger: "keyword:human", tag_id: "t9", tag_name: "Billing",
+      summary: null, internal_note: null,
+    };
+    routes = [route("POST", "/automation/agents/a1/test", {
+      replies: [], outcome: "handoff", credits: { would_bill: 0.4 }, state: {}, handoff,
+    })];
+    const c = await connect(mkCtx());
+    const res = await c.callTool({ name: "test_agent", arguments: { agent_id: "a1", message: "human please" } });
+    const data = res.structuredContent as Record<string, any>;
+    expect(data.outcome).toBe("handoff");
+    expect(data.handoff).toEqual(handoff);
+    const text = (res.content as Array<{ type: string; text: string }>)[0].text;
+    expect(text).toContain('"tag_name": "Billing"');
+    expect(text).toContain('"trigger": "keyword:human"');
+  });
+
+  it("reports the model handoff summary as the internal note", async () => {
+    routes = [route("POST", "/automation/agents/a1/test", {
+      replies: [], outcome: "handoff", credits: {}, state: {},
+      handoff: { reason: "cannot_help", source: "model", tag_id: "t2", tag_name: "Sales", summary: "Wants a demo", internal_note: "Wants a demo" },
+    })];
+    const c = await connect(mkCtx());
+    const { isError, data } = await call(c, "test_agent", { agent_id: "a1", message: "demo" });
+    expect(isError).toBe(false);
+    expect(data.handoff.internal_note).toBe("Wants a demo");
+    expect(data.handoff.trigger).toBeNull();
   });
 });
 

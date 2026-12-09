@@ -15,7 +15,7 @@ export function registerTeamTools(server: McpServer, ctx: ToolContext): void {
   if (hasAnyScope(ctx.scopes, ["team:read"])) {
     server.tool(
       "list_team_members",
-      `List all team members in your workspace. Returns user IDs, names, emails, and roles. Use this to find agent IDs for assign_conversation.
+      `List all team members in your tenant. Returns user IDs, names, emails, and roles. Use this to find agent IDs for assign_conversation.
 
 Examples:
 - "Who's on the team?" → list_team_members()

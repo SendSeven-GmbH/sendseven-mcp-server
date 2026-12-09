@@ -119,7 +119,7 @@ Examples:
               email: isEmail ? identifier : undefined,
             });
           } catch (err) {
-            // Workspaces with "don't allow duplicates" answer 409 duplicate_contact
+            // Tenants with "don't allow duplicates" answer 409 duplicate_contact
             // when the search missed an existing contact: use that contact.
             const dupes = err instanceof ApiClientError && err.statusCode === 409 ? err.extra?.duplicates : undefined;
             const dupeId = Array.isArray(dupes) ? (dupes[0] as { id?: unknown } | undefined)?.id : undefined;

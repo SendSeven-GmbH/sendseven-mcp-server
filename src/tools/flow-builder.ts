@@ -34,7 +34,7 @@ export function registerFlowTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "list_flows",
     {
-      description: `List the workspace's flows (id, name, status, flow_type, trigger type), optionally filtered by flow_type (messenger | email | both) and status (draft | published | paused | archived). Use it to find a flow_id before validate_flow, test_flow or publish_flow.`,
+      description: `List the tenant's flows (id, name, status, flow_type, trigger type), optionally filtered by flow_type (messenger | email | both) and status (draft | published | paused | archived). Use it to find a flow_id before validate_flow, test_flow or publish_flow.`,
       inputSchema: {
         flow_type: z.enum(["messenger", "email", "both"]).optional().describe("Only flows of this type"),
         status: z.enum(["draft", "published", "paused", "archived"]).optional().describe("Only flows in this status"),

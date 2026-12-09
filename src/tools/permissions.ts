@@ -17,7 +17,7 @@ export function registerPermissionTools(server: McpServer, ctx: ToolContext): vo
   server.registerTool(
     "check_permissions",
     {
-      description: `List which SendSeven capabilities this connection has been granted and which are missing (e.g. Agent Builder, Flows, Knowledge Base Authoring). Call it when the user asks for something you have no tool for, or when a tool fails with permission_missing. Missing capabilities are granted by reconnecting SendSeven in the AI client and approving them; a permission the user's SendSeven role does not allow has to be granted by a workspace admin.`,
+      description: `List which SendSeven capabilities this connection has been granted and which are missing (e.g. Agent Builder, Flows, Knowledge Base Authoring). Call it when the user asks for something you have no tool for, or when a tool fails with permission_missing. Missing capabilities are granted by reconnecting SendSeven in the AI client and approving them; a permission the user's SendSeven role does not allow has to be granted by a tenant admin.`,
       inputSchema: {},
       outputSchema: {
         capabilities: z.array(

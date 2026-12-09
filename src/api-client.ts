@@ -1042,18 +1042,18 @@ export class ApiClientError extends Error {
         break;
       case 402:
         this.recoverable = false;
-        this.suggestion = "The SendSeven workspace is restricted because of a billing or payment issue. A workspace owner must resolve it in SendSeven under Settings > Billing; retrying will not help.";
+        this.suggestion = "The SendSeven tenant is restricted because of a billing or payment issue. A tenant owner must resolve it in SendSeven under Settings > Billing; retrying will not help.";
         break;
       case 403:
         this.recoverable = false;
         this.suggestion = this.connectionLacksScope
           ? `Reconnect SendSeven in your AI client (remove and re-add the connector) and approve ${this.capabilityText()} to use this.`
           : this.connectionLacksScope === false
-            ? "Your SendSeven user role does not allow this action. Ask a workspace admin to grant it to you in SendSeven (Settings > Team / Roles); reconnecting will not help."
+            ? "Your SendSeven user role does not allow this action. Ask a tenant admin to grant it to you in SendSeven (Settings > Team / Roles); reconnecting will not help."
             : apiErrorCode === "workspace_deactivated"
-          ? "This SendSeven workspace is deactivated. Reactivate it in SendSeven (Settings > Billing) or contact support; retrying will not help."
+          ? "This SendSeven tenant is deactivated. Reactivate it in SendSeven (Settings > Billing) or contact support; retrying will not help."
           : apiErrorCode === "feature_disabled"
-            ? "This feature is not included in the workspace's current SendSeven plan. A workspace owner can upgrade the plan in SendSeven under Settings > Billing."
+            ? "This feature is not included in the tenant's current SendSeven plan. A tenant owner can upgrade the plan in SendSeven under Settings > Billing."
             : "You don't have permission for this action. Check your role in SendSeven settings.";
         break;
       case 404:
@@ -1068,7 +1068,7 @@ export class ApiClientError extends Error {
       case 409:
         this.recoverable = true;
         this.suggestion = apiErrorCode === "contact_already_exists"
-          ? "This contact already exists but may not be visible to you, so no details are returned. Do not retry the create; ask a workspace admin if you need access to it."
+          ? "This contact already exists but may not be visible to you, so no details are returned. Do not retry the create; ask a tenant admin if you need access to it."
           : "The request conflicts with the current state of the resource. Check it and try again.";
         break;
       case 400: {

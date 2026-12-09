@@ -84,7 +84,7 @@ export function buildPermissionReport(granted: string[]): {
     missing_capabilities: missingCaps,
     all_granted: missingCaps.length === 0,
     how_to_get_missing: missingCaps.length
-      ? `Reconnect SendSeven in your AI client (remove and re-add the connector) and approve: ${missingCaps.join(", ")}. A permission your SendSeven user role does not allow cannot be granted this way; a workspace admin has to grant it.`
+      ? `Reconnect SendSeven in your AI client (remove and re-add the connector) and approve: ${missingCaps.join(", ")}. A permission your SendSeven user role does not allow cannot be granted this way; a tenant admin has to grant it.`
       : null,
   };
 }

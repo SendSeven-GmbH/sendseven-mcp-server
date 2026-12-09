@@ -1,6 +1,6 @@
 # SendSeven for Cursor
 
-Connects Cursor to your SendSeven workspace through the hosted SendSeven MCP server (`https://mcp.sendseven.com/mcp`).
+Connects Cursor to your SendSeven tenant through the hosted SendSeven MCP server (`https://mcp.sendseven.com/mcp`).
 
 - **MCP server:** sign in with your SendSeven account via OAuth on first use and choose which permissions to grant.
 - **Skills:** `get-started`, `triage-inbox`, `reply-across-channels`.

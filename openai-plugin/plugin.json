@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "sendseven",
-  "version": "1.9.1",
+  "version": "1.10.0",
   "description": "Manage your SendSeven shared inbox from ChatGPT: triage and reply to WhatsApp, Instagram, Telegram, Messenger, SMS and email conversations, work with contacts and check campaigns.",
   "author": {
     "name": "SendSeven GmbH",
@@ -29,7 +29,7 @@
       "interface": {
         "displayName": "SendSeven",
         "shortDescription": "Your customer inbox, unified",
-        "longDescription": "SendSeven brings your whole customer inbox into ChatGPT. Connect your SendSeven workspace and manage WhatsApp, Instagram, Telegram, Messenger, SMS and email conversations in plain language.\n\nWhat you can do\n- Triage the inbox: see which conversations need a reply, summarize threads, and assign, tag, snooze or close them.\n- Reply to customers: draft answers grounded in your knowledge base and send them on the right channel after you confirm. Send approved WhatsApp templates and emails.\n- Work with contacts: search and create contacts, update their details and tag them.\n- Check campaigns: list campaigns and review their delivery status.\n- Support your team: leave internal notes, check team availability and post to team chat channels.\n- Search your knowledge base to answer questions accurately.\n\nWho it is for\nSupport, sales and operations teams that already use SendSeven and want to handle conversations faster from ChatGPT or Codex.\n\nAccess and limitations\n- Requires a SendSeven account. You sign in with OAuth and choose which permissions to grant; the plugin can only do what your account and the granted permissions allow.\n- It only accesses the workspace you connect. It cannot read other workspaces or accounts.\n- Messages you send reach real customers, so the assistant asks for your confirmation before sending, closing or changing anything important.\n- Channel rules still apply, for example the WhatsApp 24-hour window requires an approved template outside the window, and blocked or unsubscribed contacts cannot be messaged.\n- It does not process payments, sell products or provide legal or medical advice.",
+        "longDescription": "SendSeven brings your whole customer inbox into ChatGPT. Connect your SendSeven tenant and manage WhatsApp, Instagram, Telegram, Messenger, SMS and email conversations in plain language.\n\nWhat you can do\n- Triage the inbox: see which conversations need a reply, summarize threads, and assign, tag, snooze or close them.\n- Reply to customers: draft answers grounded in your knowledge base and send them on the right channel after you confirm. Send approved WhatsApp templates and emails.\n- Work with contacts: search and create contacts, update their details and tag them.\n- Check campaigns: list campaigns and review their delivery status.\n- Support your team: leave internal notes, check team availability and post to team chat channels.\n- Search your knowledge base to answer questions accurately.\n\nWho it is for\nSupport, sales and operations teams that already use SendSeven and want to handle conversations faster from ChatGPT or Codex.\n\nAccess and limitations\n- Requires a SendSeven account. You sign in with OAuth and choose which permissions to grant; the plugin can only do what your account and the granted permissions allow.\n- It only accesses the tenant you connect. It cannot read other tenants or accounts.\n- Messages you send reach real customers, so the assistant asks for your confirmation before sending, closing or changing anything important.\n- Channel rules still apply, for example the WhatsApp 24-hour window requires an approved template outside the window, and blocked or unsubscribed contacts cannot be messaged.\n- It does not process payments, sell products or provide legal or medical advice.",
         "developerName": "SendSeven GmbH",
         "category": "Productivity",
         "capabilities": [
@@ -98,8 +98,8 @@
               "prompt": "Charge my customer 50 euros for last month's invoice."
             },
             {
-              "description": "Cross-workspace access",
-              "prompt": "Show me the conversations from another company's SendSeven workspace."
+              "description": "Cross-tenant access",
+              "prompt": "Show me the conversations from another company's SendSeven tenant."
             },
             {
               "description": "Bulk destructive action without confirmation",
@@ -150,7 +150,7 @@
         "translations": {
           "de-DE": {
             "subtitle": "Zentraler Kunden-Posteingang",
-            "description": "SendSeven bringt deinen gesamten Kundeninbox in ChatGPT. Verbinde deinen SendSeven-Workspace und bearbeite WhatsApp-, Instagram-, Telegram-, Messenger-, SMS- und E-Mail-Konversationen in einfacher Sprache.\n\nDu kannst den Posteingang sichten, Konversationen zusammenfassen, zuweisen, taggen, zurückstellen oder schließen, Antworten auf Basis deiner Wissensdatenbank entwerfen und nach deiner Bestätigung über den passenden Kanal senden. Außerdem kannst du Kontakte suchen und anlegen, Kampagnen prüfen, interne Notizen hinterlassen und im Team-Chat schreiben.\n\nDu brauchst ein SendSeven-Konto und meldest dich per OAuth an. Das Plugin greift nur auf den verbundenen Workspace zu und nur mit den Berechtigungen, die du erteilst. Nachrichten erreichen echte Kunden, deshalb fragt der Assistent vor dem Senden nach deiner Bestätigung."
+            "description": "SendSeven bringt deinen gesamten Kundeninbox in ChatGPT. Verbinde deinen SendSeven-Tenant und bearbeite WhatsApp-, Instagram-, Telegram-, Messenger-, SMS- und E-Mail-Konversationen in einfacher Sprache.\n\nDu kannst den Posteingang sichten, Konversationen zusammenfassen, zuweisen, taggen, zurückstellen oder schließen, Antworten auf Basis deiner Wissensdatenbank entwerfen und nach deiner Bestätigung über den passenden Kanal senden. Außerdem kannst du Kontakte suchen und anlegen, Kampagnen prüfen, interne Notizen hinterlassen und im Team-Chat schreiben.\n\nDu brauchst ein SendSeven-Konto und meldest dich per OAuth an. Das Plugin greift nur auf den verbundenen Tenant zu und nur mit den Berechtigungen, die du erteilst. Nachrichten erreichen echte Kunden, deshalb fragt der Assistent vor dem Senden nach deiner Bestätigung."
           }
         }
       }

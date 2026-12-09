@@ -16,7 +16,7 @@ export function registerKnowledgeTools(server: McpServer, ctx: ToolContext): voi
   server.registerTool(
     "query_knowledge_base",
     {
-      description: `Search the knowledge base using AI. Queries across FAQ documents, website content, uploaded files, and past ticket summaries. Returns an AI-generated answer with source citations.
+      description: `Search the knowledge base using AI. Queries across FAQ documents, website content and uploaded files. Summaries of past customer conversations (the Conversation History and Ticket Summaries folders) are never searched. Returns an AI-generated answer with source citations.
 
 Examples:
 - "What's our refund policy?" → query="refund policy"
@@ -72,7 +72,7 @@ Examples:
 
   server.tool(
     "list_knowledge_base_folders",
-    `List the knowledge base's folder structure (a tree of folders, e.g. "General", "Websites", "Ticket Summaries", and any custom folders). Each folder shows its document count and id — use a folder's id as the folder_id parameter on query_knowledge_base to search within just that folder.
+    `List the knowledge base's folder structure (a tree of folders, e.g. "General", "Websites", "Ticket Summaries", and any custom folders). Each folder shows its document count and id — use a folder's id as the folder_id parameter on query_knowledge_base to search within just that folder. The Conversation History and Ticket Summaries folders hold conversation summaries and cannot be searched.
 
 Examples:
 - "What folders are in our knowledge base?"

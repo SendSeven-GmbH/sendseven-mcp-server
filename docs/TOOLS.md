@@ -289,7 +289,7 @@ owner) (optional)
 
 | Tool | Description | Scopes |
 |------|-------------|--------|
-| `list_tags` | List workspace tags (optionally filtered by name) | `contacts:read` or `conversations:read` |
+| `list_tags` | List tenant tags (optionally filtered by name) | `contacts:read` or `conversations:read` |
 | `create_tag` | Create a tag with optional color/description | `contacts:update` or `conversations:update` |
 | `tag_conversation` / `untag_conversation` | Add/remove a tag on a conversation | `conversations:update` |
 | `tag_contact` / `untag_contact` | Add/remove a tag on a contact | `contacts:update` |
@@ -379,7 +379,8 @@ but prefer `id` going forward.
 
 ### query_knowledge_base
 
-AI-powered search across FAQ, website content, uploads, and ticket summaries.
+AI-powered search across FAQ, website content and uploads. Summaries of past
+customer conversations (Conversation History, Ticket Summaries) are never searched.
 Returns an answer with source citations — each source includes `title` and
 `uri` as separate fields (not collapsed into one `source` string).
 
@@ -392,7 +393,8 @@ Returns an answer with source citations — each source includes `title` and
 List the knowledge base's folder tree (e.g. "General", "Websites", "Ticket
 Summaries", plus any custom folders), each with its own `id` and
 `document_count`. Use a folder's `id` as `query_knowledge_base`'s `folder_id`
-to search within just that folder.
+to search within just that folder. The Conversation History and Ticket Summaries
+folders hold conversation summaries and cannot be searched.
 
 **Required Scopes:** `knowledge_base:read`
 
@@ -582,7 +584,7 @@ Every tool declares explicit boolean `readOnlyHint`, `destructiveHint` and `open
 
 - `readOnlyHint: true` only for tools that change nothing (list, get, search, query, check, validate).
 - `destructiveHint: true` when a tool can delete, overwrite or replace existing data, even if it can be undone: `delete_webhook`, `publish_agent`, `publish_flow`, `update_contact`, `upsert_knowledge_base_document`, `crawl_website`, `update_agent_draft`, `set_agent_skills`, `set_agent_knowledge_sources`, `save_flow_draft`, `upsert_skill`, `manage_skill_versions`, `manage_custom_fields`, `manage_lists`, `untag_contact`, `untag_conversation`. Clients such as ChatGPT ask for your approval before calling these. Purely additive actions stay `false`.
-- `openWorldHint: true` when a tool reaches outside your workspace: sending messages, emails, templates and campaigns to customers, crawling an external website, fetching a file from a URL, registering a webhook URL, posting team chat messages to colleagues.
+- `openWorldHint: true` when a tool reaches outside your tenant: sending messages, emails, templates and campaigns to customers, crawling an external website, fetching a file from a URL, registering a webhook URL, posting team chat messages to colleagues.
 - `test_flow` and `test_agent` are dry runs: nothing is sent to customers and no live data changes, so they are not marked destructive.
 
 Safety rules built into the tools:
@@ -616,7 +618,7 @@ Guided workflows are available as MCP prompts: `build_conversational_agent`, `wr
 | `create_agent` | Unpublished, inactive draft; idempotent by name | `automation:create` |
 | `update_agent_draft` | Change draft fields; `base_revision` with one automatic retry on conflict | `automation:update` |
 | `set_agent_skills`, `set_agent_knowledge_sources` | Replace the draft's skill links / knowledge sources | `automation:update` |
-| `test_agent` | One test turn (draft by default); reports the AI credits the turn used. Nothing is sent to customers | `automation:update` |
+| `test_agent` | One test turn (draft by default); reports the AI credits the turn used and, on a hand-off, `handoff` (reason, source, trigger, the department tag that would be added, the internal note the team would see). Nothing is sent to customers | `automation:update` |
 | `get_agent_readiness` | Blockers, indexing status, routing and ordered next steps | `automation:read` |
 | `publish_agent` | Publish (and optionally switch on). Requires `confirm=true`. Destructive annotation | `automation:publish` |
 | `attach_agent_to_channel` | Activation rule on the agent's bot for channels/widgets; idempotent | `automation:publish` |
@@ -667,9 +669,9 @@ All tools return structured errors:
 | Code | Meaning | Recoverable |
 |------|---------|-------------|
 | `unauthorized` | Token expired or invalid | No |
-| `forbidden` | Your SendSeven user role does not allow this; ask a workspace admin | No |
+| `forbidden` | Your SendSeven user role does not allow this; ask a tenant admin | No |
 | `permission_missing` | This connection was not granted the needed permission (`missing_scopes`, `capabilities` are listed). Reconnect SendSeven in your AI client and approve the capability | No |
-| `plan_upgrade_required` | The feature is not in the workspace plan (e.g. Conversational Agents need Professional or higher) | No |
+| `plan_upgrade_required` | The feature is not in the tenant plan (e.g. Conversational Agents need Professional or higher) | No |
 | `draft_conflict` | The agent draft changed since `base_revision`; re-read it with `get_agent` | Yes |
 | `confirmation_required` (result field) | `publish_agent` / `publish_flow` were called without `confirm=true`; nothing changed | Yes |
 | `not_found` | Resource doesn't exist | Yes |

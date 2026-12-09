@@ -126,7 +126,7 @@ export const SKILL_GROUPS = [
   {
     id: "knowledge_base",
     label: "Knowledge Base",
-    description: "Search your FAQ, website content, and ticket summaries with AI",
+    description: "Search your FAQ, website content, and uploaded files with AI (conversation summaries are never searched)",
     icon: "book-open",
     scopes: ["knowledge_base:read"],
     default: false,

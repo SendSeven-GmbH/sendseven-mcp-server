@@ -6,6 +6,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-09
+
 ### Security
 
 - Fixed an OAuth authorization-code injection in the `/callback` handler. The `__Host-CONSENTED_STATE` session-binding cookie was only checked when present, so a pending authorization started in one browser could be completed by a different, signed-in browser. An attacker could send a victim a SendSeven consent link for the attacker's own registered MCP client and receive an MCP grant for the victim's account. `/callback` now rejects any request without the cookie (`400 invalid_request`, "Missing session binding"), compares the digest in constant time, and discards the pending state after any failed check so it cannot be replayed. Reported by kta1kri (https://github.com/kta1kri). Thank you!
@@ -17,6 +19,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `test_agent` returns `handoff` when a test turn hands off to the team: `reason`, `source` (`model`, `rule`, `goal`, `grounding`), `trigger` (for example `keyword:refund`), `tag_id` + `tag_name` (the department tag the live agent would add) and `internal_note` (the note text the team would see; `null` when none is written). `null` when there is no hand-off. A test never tags or writes notes.
 - `GET /authorize/client-info?state=<state>` returns `{ client_name, redirect_host, verified }` for a pending authorization. It does not consume the state. The SendSeven consent page uses it to show which MCP client and destination the user is actually authorizing. CORS is limited to the consent page origin, and responses send `Cache-Control: no-store`.
 
 ## [1.7.0] - Release
@@ -50,7 +53,7 @@ Same code as 0.4.0, released as 1.1.0 so it supersedes the earlier 1.0.0 registr
   developer_docs by `npm run generate:guides` (a test checks they are fresh).
 - Permission errors: a 403 for a scope this connection was not granted is now `permission_missing`
   (names the scope and capability, tells the user to reconnect and approve it); a 403 caused by the user's role
-  stays `forbidden` ("ask a workspace admin"). New always-available `check_permissions` tool lists granted and
+  stays `forbidden` ("ask a tenant admin"). New always-available `check_permissions` tool lists granted and
   missing capabilities.
 - 14 new OAuth scopes (41 total): `automation:read/create/update/publish`, `flows:read/write/publish`,
   `knowledge_base:create/update`, `custom_fields:read/create/update`, `lists:create/update`. Connected users

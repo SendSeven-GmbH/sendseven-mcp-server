@@ -5,7 +5,7 @@ description: Onboard a new SendSeven user. Use when the user first connects Send
 
 # Get started with SendSeven
 
-SendSeven is a unified messaging platform. One workspace holds WhatsApp, Instagram, Telegram, Messenger, SMS and email conversations in a single inbox, plus contacts, campaigns, a knowledge base and team chat. This plugin connects to the user's own SendSeven workspace; it only sees what the connected account is allowed to see.
+SendSeven is a unified messaging platform. One tenant holds WhatsApp, Instagram, Telegram, Messenger, SMS and email conversations in a single inbox, plus contacts, campaigns, a knowledge base and team chat. This plugin connects to the user's own SendSeven tenant; it only sees what the connected account is allowed to see.
 
 ## First steps
 
@@ -26,4 +26,4 @@ SendSeven is a unified messaging platform. One workspace holds WhatsApp, Instagr
 - Sending a message, closing a conversation, creating a campaign or deleting a webhook affects real customers. Always show the draft or the exact action and get the user's explicit confirmation first.
 - Never invent contact data, order numbers or promises. Use only what the tools return.
 - Messaging rules differ by channel (for example the WhatsApp 24-hour window). If a send fails, explain the error in plain language and offer an alternative such as an approved WhatsApp template or email.
-- Stay inside the connected workspace. Do not attempt to read other workspaces or accounts.
+- Stay inside the connected tenant. Do not attempt to read other tenants or accounts.
