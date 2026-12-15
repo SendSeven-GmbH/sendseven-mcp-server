@@ -15,7 +15,7 @@ import OAuthProvider from "@cloudflare/workers-oauth-provider";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { McpAgent } from "agents/mcp";
 
-import { MUSE_PATH, type Env, type McpVariant, type Props } from "./config.js";
+import { MUSE_PATH, museChallengeResponse, type Env, type McpVariant, type Props } from "./config.js";
 import { SendSevenHandler } from "./auth-handler.js";
 import { applyUnusedClientTtl, isRegisterAllowed, registerRateLimitedResponse } from "./register-guard.js";
 import { registerAll } from "./register-all.js";
@@ -200,6 +200,10 @@ export default {
         headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
       });
     }
+
+    // Muse host verification: same idea, the token is part of the path.
+    const museChallenge = museChallengeResponse(request.method, url.pathname);
+    if (museChallenge) return museChallenge;
 
     return oauthProvider.fetch(request, env, ctx);
   },

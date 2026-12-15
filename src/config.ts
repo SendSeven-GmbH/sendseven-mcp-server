@@ -214,6 +214,21 @@ export const MUSE_WITHHELD_SCOPES = ["campaigns:create", "campaigns:send"] as co
 /** Path of the Muse endpoint. */
 export const MUSE_PATH = "/mcp/muse";
 
+/**
+ * Muse host verification token. Public by design: Muse fetches
+ * /.well-known/muse-challenge/<token> and expects "muse-challenge=<token>".
+ */
+export const MUSE_CHALLENGE_TOKEN = "7089531ac69162730ee136875798cf0c3fb370d1780208c6f7a20c0814dfec59";
+
+/** Plain-text reply for the Muse verification URL, or null for any other request. */
+export function museChallengeResponse(method: string, pathname: string): Response | null {
+  if (method !== "GET" && method !== "HEAD") return null;
+  if (pathname !== `/.well-known/muse-challenge/${MUSE_CHALLENGE_TOKEN}`) return null;
+  return new Response(method === "HEAD" ? null : `muse-challenge=${MUSE_CHALLENGE_TOKEN}`, {
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
 /** Skill groups as shown to / requested by a given variant. */
 export function skillGroupsFor(variant: McpVariant = "standard") {
   if (variant === "standard") return SKILL_GROUPS;
