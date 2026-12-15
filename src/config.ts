@@ -265,6 +265,43 @@ export function variantFromResource(resource: string | string[] | undefined): Mc
   return list.length > 0 && list.every(isMuse) ? "muse" : "standard";
 }
 
+/** RFC 9728 metadata path for the Muse endpoint (well-known prefix + resource path). */
+export const MUSE_RESOURCE_METADATA_PATH = `/.well-known/oauth-protected-resource${MUSE_PATH}`;
+
+/**
+ * Protected Resource Metadata for /mcp/muse, so Muse can discover our
+ * authorization server and register its own client. Only served for the Muse
+ * endpoint: /mcp clients keep using the authorization-server metadata directly.
+ */
+export function museResourceMetadataResponse(method: string, url: URL): Response | null {
+  if (method !== "GET" && method !== "HEAD") return null;
+  if (url.pathname !== MUSE_RESOURCE_METADATA_PATH) return null;
+  const body = JSON.stringify({
+    resource: `${url.origin}${MUSE_PATH}`,
+    authorization_servers: [url.origin],
+    scopes_supported: scopesForSkills(SKILL_GROUPS.map((g) => g.id), "muse"),
+    bearer_methods_supported: ["header"],
+    resource_name: "SendSeven",
+    resource_documentation: "https://docs.sendseven.com/docs/guides/mcp/mcp-server",
+  });
+  return new Response(method === "HEAD" ? null : body, {
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "public, max-age=300",
+      "access-control-allow-origin": "*",
+    },
+  });
+}
+
+/** Point 401s from /mcp/muse at the metadata above; every other response passes through. */
+export function withMuseResourceMetadata(url: URL, response: Response): Response {
+  if (response.status !== 401 || url.pathname.replace(/\/+$/, "") !== MUSE_PATH) return response;
+  const headers = new Headers(response.headers);
+  const challenge = headers.get("WWW-Authenticate") ?? 'Bearer realm="OAuth"';
+  headers.set("WWW-Authenticate", `${challenge}, resource_metadata="${url.origin}${MUSE_RESOURCE_METADATA_PATH}"`);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 /** Compute OAuth scopes from selected skill group IDs */
 export function scopesForSkills(skillIds: string[], variant: McpVariant = "standard"): string[] {
   const scopes = new Set<string>(BASE_SCOPES);
