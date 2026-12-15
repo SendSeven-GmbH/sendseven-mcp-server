@@ -250,6 +250,8 @@ const KNOWN_REDIRECT_HOSTS = new Set([
   "claude.com",
   "chatgpt.com",
   "chat.openai.com",
+  "muse.ai",
+  "platform.muse.ai",
 ]);
 
 // Local CLI/desktop clients use an ephemeral loopback port; any port counts as known.

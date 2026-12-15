@@ -265,21 +265,30 @@ export function variantFromResource(resource: string | string[] | undefined): Mc
   return list.length > 0 && list.every(isMuse) ? "muse" : "standard";
 }
 
-/** RFC 9728 metadata path for the Muse endpoint (well-known prefix + resource path). */
-export const MUSE_RESOURCE_METADATA_PATH = `/.well-known/oauth-protected-resource${MUSE_PATH}`;
+/** Path of the standard endpoint. */
+export const MCP_PATH = "/mcp";
+
+/** RFC 9728: metadata lives at the well-known prefix + the resource path. */
+export const RESOURCE_METADATA_PREFIX = "/.well-known/oauth-protected-resource";
+
+/** Endpoints that publish Protected Resource Metadata, and the variant each one serves. */
+const RESOURCE_VARIANTS: Readonly<Record<string, McpVariant>> = { [MCP_PATH]: "standard", [MUSE_PATH]: "muse" };
 
 /**
- * Protected Resource Metadata for /mcp/muse, so Muse can discover our
- * authorization server and register its own client. Only served for the Muse
- * endpoint: /mcp clients keep using the authorization-server metadata directly.
+ * Protected Resource Metadata (RFC 9728) for /mcp and /mcp/muse, so clients
+ * can discover our authorization server and register themselves. Each endpoint
+ * has its own document because `resource` must equal the URL the client
+ * connects to; the bare well-known path stays a 404 for the same reason.
  */
-export function museResourceMetadataResponse(method: string, url: URL): Response | null {
+export function resourceMetadataResponse(method: string, url: URL): Response | null {
   if (method !== "GET" && method !== "HEAD") return null;
-  if (url.pathname !== MUSE_RESOURCE_METADATA_PATH) return null;
+  if (!url.pathname.startsWith(RESOURCE_METADATA_PREFIX)) return null;
+  const path = url.pathname.slice(RESOURCE_METADATA_PREFIX.length);
+  if (!Object.hasOwn(RESOURCE_VARIANTS, path)) return null;
   const body = JSON.stringify({
-    resource: `${url.origin}${MUSE_PATH}`,
+    resource: `${url.origin}${path}`,
     authorization_servers: [url.origin],
-    scopes_supported: scopesForSkills(SKILL_GROUPS.map((g) => g.id), "muse"),
+    scopes_supported: scopesForSkills(SKILL_GROUPS.map((g) => g.id), RESOURCE_VARIANTS[path]),
     bearer_methods_supported: ["header"],
     resource_name: "SendSeven",
     resource_documentation: "https://docs.sendseven.com/docs/guides/mcp/mcp-server",
@@ -293,12 +302,13 @@ export function museResourceMetadataResponse(method: string, url: URL): Response
   });
 }
 
-/** Point 401s from /mcp/muse at the metadata above; every other response passes through. */
-export function withMuseResourceMetadata(url: URL, response: Response): Response {
-  if (response.status !== 401 || url.pathname.replace(/\/+$/, "") !== MUSE_PATH) return response;
+/** Point 401s from an MCP endpoint at its metadata; every other response passes through. */
+export function withResourceMetadata(url: URL, response: Response): Response {
+  const path = url.pathname.replace(/\/+$/, "");
+  if (response.status !== 401 || !Object.hasOwn(RESOURCE_VARIANTS, path)) return response;
   const headers = new Headers(response.headers);
   const challenge = headers.get("WWW-Authenticate") ?? 'Bearer realm="OAuth"';
-  headers.set("WWW-Authenticate", `${challenge}, resource_metadata="${url.origin}${MUSE_RESOURCE_METADATA_PATH}"`);
+  headers.set("WWW-Authenticate", `${challenge}, resource_metadata="${url.origin}${RESOURCE_METADATA_PREFIX}${path}"`);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 

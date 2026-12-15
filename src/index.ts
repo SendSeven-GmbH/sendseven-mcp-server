@@ -15,7 +15,7 @@ import OAuthProvider from "@cloudflare/workers-oauth-provider";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { McpAgent } from "agents/mcp";
 
-import { MUSE_PATH, museChallengeResponse, museResourceMetadataResponse, withMuseResourceMetadata, type Env, type McpVariant, type Props } from "./config.js";
+import { MUSE_PATH, museChallengeResponse, resourceMetadataResponse, withResourceMetadata, type Env, type McpVariant, type Props } from "./config.js";
 import { SendSevenHandler } from "./auth-handler.js";
 import { applyUnusedClientTtl, isRegisterAllowed, registerRateLimitedResponse } from "./register-guard.js";
 import { registerAll } from "./register-all.js";
@@ -205,9 +205,9 @@ export default {
     const museChallenge = museChallengeResponse(request.method, url.pathname);
     if (museChallenge) return museChallenge;
 
-    const museMetadata = museResourceMetadataResponse(request.method, url);
-    if (museMetadata) return museMetadata;
+    const resourceMetadata = resourceMetadataResponse(request.method, url);
+    if (resourceMetadata) return resourceMetadata;
 
-    return withMuseResourceMetadata(url, await oauthProvider.fetch(request, env, ctx));
+    return withResourceMetadata(url, await oauthProvider.fetch(request, env, ctx));
   },
 } satisfies ExportedHandler<Env>;

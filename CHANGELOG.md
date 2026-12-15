@@ -9,7 +9,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Second endpoint `https://mcp.sendseven.com/mcp/muse` for the Muse connector platform. Same server and OAuth flow as `/mcp`, but `create_and_send_campaign` is not registered (Muse policy: no bulk messaging); the read-only campaign tools and `list_contact_lists` stay. When the OAuth `resource` parameter is `/mcp/muse`, the consent screen shows the Campaigns card as read-only and the `campaigns:create` / `campaigns:send` scopes are not requested. `/mcp` is unchanged.
-- OAuth protected resource metadata (RFC 9728) for `/mcp/muse`, so Muse can discover the authorization server and register its own client.
+- OAuth protected resource metadata (RFC 9728) for `/mcp` and `/mcp/muse`, so clients can discover the authorization server and register themselves.
+- Muse (`muse.ai`, `platform.muse.ai`) is shown as a verified app on the consent screen.
 - Public Muse host verification file under `/.well-known/muse-challenge/`.
 - The Muse variant runs in its own Durable Object class (`SendSevenMuseMCP`, binding `MCP_OBJECT_MUSE`, migration `v2`), so a session created on one path cannot be resumed on the other.
 
