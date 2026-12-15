@@ -12,12 +12,13 @@ import type { ToolContext } from "../types.js";
 import { hasAnyScope, wrapResult, wrapError } from "./helpers.js";
 
 export function registerCampaignTools(server: McpServer, ctx: ToolContext): void {
+  const isMuse = ctx.variant === "muse";
 
   // ─── List Contact Lists ───────────────────────────────────────
   if (hasAnyScope(ctx.scopes, ["lists:read"])) {
     server.tool(
       "list_contact_lists",
-      `List all contact lists and newsletter lists. Shows list name, type (static/dynamic/newsletter), subscriber count, and ID. Use the list IDs when creating campaigns to target specific audiences.
+      `List all contact lists and newsletter lists. Shows list name, type (static/dynamic/newsletter), subscriber count, and ID.${isMuse ? "" : " Use the list IDs when creating campaigns to target specific audiences."}
 
 Examples:
 - "Show me all our lists"
@@ -52,7 +53,7 @@ Examples:
             page: result.pagination.page,
             total_pages: result.pagination.total_pages,
             hint: lists.length > 0
-              ? "Use these list IDs with create_and_send_campaign to target specific audiences."
+              ? (isMuse ? "These are the contact lists in this workspace." : "Use these list IDs with create_and_send_campaign to target specific audiences.")
               : "No lists found. Create lists in the SendSeven dashboard.",
           });
         } catch (err) {
@@ -118,7 +119,7 @@ Examples:
       "get_campaign_status",
       "Get delivery statistics for a messaging campaign: sent, delivered, and failed counts. For email campaign analytics use get_email_campaign_analytics.",
       {
-        campaign_id: z.string().describe("The campaign ID (from list_campaigns or create_and_send_campaign)"),
+        campaign_id: z.string().describe("The campaign ID (from list_campaigns)"),
       },
       { title: "Get Campaign Status", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       async ({ campaign_id }) => {
@@ -138,6 +139,8 @@ Examples:
   }
 
   // ─── Create & Send Campaign ───────────────────────────────────
+  // Not available on the Muse variant (/mcp/muse): Muse policy 2.2 prohibits bulk messaging.
+  if (isMuse) return;
   if (!hasAnyScope(ctx.scopes, ["campaigns:create"])) return;
 
   server.tool(

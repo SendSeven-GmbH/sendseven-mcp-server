@@ -15,7 +15,7 @@
 import type { AuthRequest, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
 import type { Env, Props } from "./config.js";
-import { SKILL_GROUPS, scopesForSkills } from "./config.js";
+import { SKILL_GROUPS, scopesForSkills, skillGroupsFor, variantFromResource, type McpVariant } from "./config.js";
 import {
   addApprovedClient,
   bindStateToSession,
@@ -67,7 +67,7 @@ app.get("/authorize", async (c) => {
     if (await isClientApproved(c.req.raw, clientId, c.env.COOKIE_ENCRYPTION_KEY)) {
       const pending = await createOAuthState(oauthReqInfo, c.env.OAUTH_KV);
       const { setCookie: sessionCookie } = await bindStateToSession(pending.stateToken);
-      const defaultScopes = scopesForSkills(SKILL_GROUPS.filter(g => g.default).map(g => g.id));
+      const defaultScopes = scopesForSkills(SKILL_GROUPS.filter(g => g.default).map(g => g.id), variantFromResource(oauthReqInfo.resource));
       const headers = new Headers();
       headers.append("Set-Cookie", sessionCookie);
       return redirectToSendSeven(c.req.raw, pending, c.env, headers, defaultScopes);
@@ -86,6 +86,7 @@ app.get("/authorize", async (c) => {
       redirectDestination,
       setCookie,
       encodedState: await signFormState(oauthReqInfo, c.env.COOKIE_ENCRYPTION_KEY),
+      variant: variantFromResource(oauthReqInfo.resource),
     });
   } catch (error: unknown) {
     if (error instanceof OAuthError) return error.toResponse();
@@ -114,7 +115,7 @@ app.post("/authorize", async (c) => {
     }
 
     const selectedSkills = formData.getAll("skills").map(String);
-    const computedScopes = scopesForSkills(selectedSkills);
+    const computedScopes = scopesForSkills(selectedSkills, variantFromResource(oauthReqInfo.resource));
 
     const approvedCookie = await addApprovedClient(
       c.req.raw,
@@ -394,10 +395,11 @@ function renderApprovalPage(
     redirectDestination: { host: string; known: boolean };
     setCookie: string;
     encodedState: string;
+    variant: McpVariant;
   }
 ): Response {
 
-  const skillCheckboxes = SKILL_GROUPS.map((group) => `
+  const skillCheckboxes = skillGroupsFor(opts.variant).map((group) => `
     <label class="skill-row${group.default ? " checked" : ""}">
       <input type="checkbox" name="skills" value="${group.id}" ${group.default ? "checked" : ""}>
       <span class="skill-icon">${SVG_ICONS[group.icon] || ""}</span>

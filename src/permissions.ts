@@ -8,7 +8,7 @@
  *    always-registered `check_permissions` tool.
  */
 
-import { SKILL_GROUPS } from "./config.js";
+import { SKILL_GROUPS, skillGroupsFor, type McpVariant } from "./config.js";
 
 const SCOPE_RE = /^[a-z_*]+:[a-z_*]+$/;
 
@@ -66,13 +66,13 @@ export interface CapabilityStatus {
   missing_scopes: string[];
 }
 
-export function buildPermissionReport(granted: string[]): {
+export function buildPermissionReport(granted: string[], variant: McpVariant = "standard"): {
   capabilities: CapabilityStatus[];
   missing_capabilities: string[];
   all_granted: boolean;
   how_to_get_missing: string | null;
 } {
-  const capabilities: CapabilityStatus[] = SKILL_GROUPS.map((g) => {
+  const capabilities: CapabilityStatus[] = skillGroupsFor(variant).map((g) => {
     const missing = (g.scopes as readonly string[]).filter((s) => !scopeGranted(granted, s));
     const status: CapabilityStatus["status"] =
       missing.length === 0 ? "granted" : missing.length === g.scopes.length ? "missing" : "partial";

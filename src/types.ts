@@ -587,6 +587,8 @@ export interface ToolContext {
   userId: string;
   apiUrl: string;
   scopes: string[];
+  /** Server variant, fixed by the Durable Object class (URL path). Default "standard". */
+  variant?: "standard" | "muse";
   /** Callback to refresh the access token. Returns the new access token. */
   tokenRefresher?: () => Promise<string>;
 }

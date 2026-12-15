@@ -15,29 +15,10 @@ import OAuthProvider from "@cloudflare/workers-oauth-provider";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { McpAgent } from "agents/mcp";
 
-import type { Env, Props } from "./config.js";
+import { MUSE_PATH, type Env, type McpVariant, type Props } from "./config.js";
 import { SendSevenHandler } from "./auth-handler.js";
 import { applyUnusedClientTtl, isRegisterAllowed, registerRateLimitedResponse } from "./register-guard.js";
-import { registerConversationTools } from "./tools/conversations.js";
-import { registerMessagingTools } from "./tools/messaging.js";
-import { registerContactTools } from "./tools/contacts.js";
-import { registerCampaignTools } from "./tools/campaigns.js";
-import { registerKnowledgeTools } from "./tools/knowledge.js";
-import { registerChannelTools } from "./tools/channels.js";
-import { registerEmailTools } from "./tools/email.js";
-import { registerEmailCampaignTools } from "./tools/email-campaigns.js";
-import { registerTagTools } from "./tools/tags.js";
-import { registerTeamTools } from "./tools/team.js";
-import { registerTeamChatTools } from "./tools/team-chat.js";
-import { registerWebhookTools } from "./tools/webhooks.js";
-import { registerAttachmentTools } from "./tools/attachments.js";
-import { registerKnowledgeAuthoringTools } from "./tools/kb-authoring.js";
-import { registerContactDataTools } from "./tools/contact-data.js";
-import { registerAgentBuilderTools } from "./tools/agent-builder.js";
-import { registerFlowTools } from "./tools/flow-builder.js";
-import { registerPermissionTools } from "./tools/permissions.js";
-import { registerGuideResources } from "./resources/guides.js";
-import { registerAgentBuilderPrompts } from "./prompts/templates.js";
+import { registerAll } from "./register-all.js";
 import type { ToolContext } from "./types.js";
 import { instrumentServer } from "./analytics.js";
 import { MCP_SERVER_VERSION, USER_AGENT } from "./version.js";
@@ -49,6 +30,14 @@ export class SendSevenMCP extends McpAgent<Env, Record<string, never>, Props> {
     name: "SendSeven MCP Server",
     version: MCP_SERVER_VERSION,
   });
+
+  /**
+   * Server variant. Fixed per Durable Object CLASS (never per request or per
+   * props): SendSevenMuseMCP overrides it. Because the class is bound to its
+   * own namespace (MCP_OBJECT_MUSE) and only /mcp/muse routes there, a session
+   * created on one path cannot be resumed on the other.
+   */
+  protected readonly variant: McpVariant = "standard";
 
   /** Mutable token state - updated when tokens are refreshed */
   private currentAccessToken = "";
@@ -139,6 +128,7 @@ export class SendSevenMCP extends McpAgent<Env, Record<string, never>, Props> {
       userId: this.props.userId,
       apiUrl: this.env.SENDSEVEN_API_URL,
       scopes: this.props.scopes || [],
+      variant: this.variant,
       tokenRefresher,
     };
 
@@ -150,37 +140,28 @@ export class SendSevenMCP extends McpAgent<Env, Record<string, never>, Props> {
       userId: this.props.userId,
     });
 
-    // Register tools based on user's scopes
-    registerConversationTools(this.server, ctx);
-    registerMessagingTools(this.server, ctx);
-    registerContactTools(this.server, ctx);
-    registerCampaignTools(this.server, ctx);
-    registerKnowledgeTools(this.server, ctx);
-    registerChannelTools(this.server, ctx);
-    registerEmailTools(this.server, ctx);
-    registerEmailCampaignTools(this.server, ctx);
-    registerTagTools(this.server, ctx);
-    registerTeamTools(this.server, ctx);
-    registerTeamChatTools(this.server, ctx);
-    registerWebhookTools(this.server, ctx);
-    registerAttachmentTools(this.server, ctx);
-    // Agent Builder (v0.4.0)
-    registerKnowledgeAuthoringTools(this.server, ctx);
-    registerContactDataTools(this.server, ctx);
-    registerAgentBuilderTools(this.server, ctx);
-    registerFlowTools(this.server, ctx);
-    // Always available: explains missing capabilities (tools of ungranted scopes are not registered).
-    registerPermissionTools(this.server, ctx);
-    registerGuideResources(this.server);
-    registerAgentBuilderPrompts(this.server);
+    // Register tools based on user's scopes (and, for the Muse variant, without campaign sending)
+    registerAll(this.server, ctx);
   }
+}
+
+/**
+ * Muse variant (https://mcp.sendseven.com/mcp/muse): identical to SendSevenMCP
+ * except that campaign sending is not registered. Own Durable Object class and
+ * namespace (wrangler migration v2).
+ */
+export class SendSevenMuseMCP extends SendSevenMCP {
+  protected readonly variant: McpVariant = "muse";
 }
 
 // ─── Worker Export ───────────────────────────────────────────────
 
 const oauthProvider = new OAuthProvider({
-  apiHandler: SendSevenMCP.serve("/mcp"),
-  apiRoute: "/mcp",
+  // Prefix matching, first match wins: the more specific Muse route must come first.
+  apiHandlers: {
+    [MUSE_PATH]: SendSevenMuseMCP.serve(MUSE_PATH, { binding: "MCP_OBJECT_MUSE" }),
+    "/mcp": SendSevenMCP.serve("/mcp"),
+  },
   defaultHandler: SendSevenHandler as unknown as ExportedHandler,
   authorizeEndpoint: "/authorize",
   tokenEndpoint: "/token",

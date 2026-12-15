@@ -32,6 +32,6 @@ export function registerPermissionTools(server: McpServer, ctx: ToolContext): vo
       },
       annotations: { title: "Check Permissions", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
-    async () => wrapStructured(buildPermissionReport(ctx.scopes))
+    async () => wrapStructured(buildPermissionReport(ctx.scopes, ctx.variant))
   );
 }

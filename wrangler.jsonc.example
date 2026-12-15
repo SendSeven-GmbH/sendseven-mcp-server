@@ -29,6 +29,10 @@
 			{
 				"name": "MCP_OBJECT",
 				"class_name": "SendSevenMCP"
+			},
+			{
+				"name": "MCP_OBJECT_MUSE",
+				"class_name": "SendSevenMuseMCP"
 			}
 		]
 	},
@@ -37,6 +41,12 @@
 			"tag": "v1",
 			"new_sqlite_classes": [
 				"SendSevenMCP"
+			]
+		},
+		{
+			"tag": "v2",
+			"new_sqlite_classes": [
+				"SendSevenMuseMCP"
 			]
 		}
 	],

@@ -356,6 +356,11 @@ basic email.
 
 **Required Scopes:** `campaigns:create` (+ `campaigns:send` to send)
 
+**Muse endpoint:** this tool is not registered on `https://mcp.sendseven.com/mcp/muse`
+(the variant used when connecting through the Muse connector platform), and that
+endpoint never requests the `campaigns:create` / `campaigns:send` scopes. The
+read-only campaign tools below and `list_contact_lists` are available there.
+
 ---
 
 ### list_email_campaigns / get_email_campaign_analytics

@@ -4,7 +4,7 @@
  * Environment bindings and configuration types for Cloudflare Workers.
  */
 
-import type { SendSevenMCP } from "./index.js";
+import type { SendSevenMCP, SendSevenMuseMCP } from "./index.js";
 import { MCP_SERVER_VERSION } from "./version.js";
 
 export interface Env {
@@ -24,6 +24,9 @@ export interface Env {
 
   // Durable Objects
   MCP_OBJECT: DurableObjectNamespace<SendSevenMCP>;
+  // Separate namespace for the Muse variant (/mcp/muse). Sessions live in
+  // their own namespace so a session id from /mcp can never resolve here.
+  MCP_OBJECT_MUSE: DurableObjectNamespace<SendSevenMuseMCP>;
 
   // KV for OAuth state
   OAUTH_KV: KVNamespace;
@@ -190,10 +193,67 @@ export const SKILL_GROUPS = [
 /** Base scopes always requested (auth infrastructure) */
 export const BASE_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
 
+// ─── Server variants ─────────────────────────────────────────────
+
+/**
+ * "standard" is /mcp (Claude, ChatGPT, ...). "muse" is /mcp/muse, the
+ * endpoint submitted to Meta's Muse connector platform. Muse policy 2.2
+ * prohibits bulk messaging, so that variant has no campaign-sending tool and
+ * never requests the campaign create/send scopes. The variant is decided by
+ * the URL path (and, at /authorize, by the OAuth `resource` parameter), never
+ * by anything the client sends in a request body.
+ */
+export type McpVariant = "standard" | "muse";
+
+/** Tools that are not registered on the Muse variant. */
+export const MUSE_EXCLUDED_TOOLS = ["create_and_send_campaign"] as const;
+
+/** Scopes the Muse consent flow never requests (they only power campaign sending). */
+export const MUSE_WITHHELD_SCOPES = ["campaigns:create", "campaigns:send"] as const;
+
+/** Path of the Muse endpoint. */
+export const MUSE_PATH = "/mcp/muse";
+
+/** Skill groups as shown to / requested by a given variant. */
+export function skillGroupsFor(variant: McpVariant = "standard") {
+  if (variant === "standard") return SKILL_GROUPS;
+  const withheld = MUSE_WITHHELD_SCOPES as readonly string[];
+  return SKILL_GROUPS.map((g) =>
+    g.id === "campaigns"
+      ? {
+          ...g,
+          label: "Campaign status",
+          description: "View messaging campaigns, their delivery statistics and your contact lists (read-only; sending campaigns is not available here)",
+          scopes: g.scopes.filter((s) => !withheld.includes(s)),
+        }
+      : g
+  );
+}
+
+/**
+ * Detect the Muse flow from the OAuth `resource` parameter (RFC 8707). MCP
+ * clients send the exact server URL they were given, so Muse sends
+ * https://mcp.sendseven.com/mcp/muse. Fail-safe direction: anything else
+ * (no resource, other path) is "standard", which only means the broader
+ * default scope set is requested; the tool list at /mcp/muse is independent of this.
+ */
+export function variantFromResource(resource: string | string[] | undefined): McpVariant {
+  const list = Array.isArray(resource) ? resource : resource ? [resource] : [];
+  const isMuse = (r: string): boolean => {
+    try {
+      const p = new URL(r).pathname.replace(/\/+$/, "");
+      return p === MUSE_PATH;
+    } catch {
+      return false;
+    }
+  };
+  return list.length > 0 && list.every(isMuse) ? "muse" : "standard";
+}
+
 /** Compute OAuth scopes from selected skill group IDs */
-export function scopesForSkills(skillIds: string[]): string[] {
+export function scopesForSkills(skillIds: string[], variant: McpVariant = "standard"): string[] {
   const scopes = new Set<string>(BASE_SCOPES);
-  for (const group of SKILL_GROUPS) {
+  for (const group of skillGroupsFor(variant)) {
     if (skillIds.includes(group.id)) {
       for (const scope of group.scopes) {
         scopes.add(scope);
