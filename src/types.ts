@@ -580,6 +580,30 @@ export interface InitiateConversationResponse {
   error?: string;
 }
 
+/** POST /emails result (EmailSendResult). The email is queued, not yet delivered. */
+export interface EmailSendResult {
+  /** null when scheduled (status "scheduled"): nothing exists yet. */
+  message_id: string | null;
+  email_message_id: string | null;
+  conversation_id: string | null;
+  conversation_status: string | null;
+  conversation_created: boolean;
+  /** Set when status is "scheduled". */
+  scheduled_at?: string | null;
+  scheduled_send_id?: string | null;
+  contact_id: string;
+  contact_created: boolean;
+  to: string;
+  cc: string[];
+  bcc: string[];
+  cc_contact_ids: string[];
+  bcc_contact_ids: string[];
+  mailbox_id?: string | null;
+  from_email?: string | null;
+  from_name?: string | null;
+  status: string;
+}
+
 // ─── MCP Tool Context ────────────────────────────────────────────────
 export interface ToolContext {
   accessToken: string;

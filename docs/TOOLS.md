@@ -209,27 +209,42 @@ contact method, a raw phone number/BSUID, or an existing conversation.
 
 ### send_email
 
-Send an email with subject, HTML body, CC/BCC, mailbox selection, and
-attachments. The ONLY tool for sending email (regular messaging tools lack
-email fields).
+Send one email from a **mailbox** (`POST /emails`). Email is sent from a mailbox,
+not a channel: there is no email `channel_id`. The ONLY tool for sending email
+(regular messaging tools lack email fields). The email is queued (`status:
+"queued"`); delivery is reported later through message status and webhooks. There
+is no duplicate-send suppression.
 
-Recipient resolution: if `to` is a full email address (contains "@"), the
-email is sent to that exact address — even if it's a non-primary contact
-method, or doesn't match the matched contact's primary email. If `to` is a
-name (no "@"), the email goes to the matched contact's primary email address.
-The resolved destination is also echoed back as `sent_to` in the response,
-and (for existing conversations) verifiable afterwards via `get_conversation`'s
-`resolved_recipient` field.
+Recipient: exactly ONE of `contact_id` (primary email), `contact_method_id`
+(a specific email method) or `to` (plain address, contact found or created),
+unless `conversation_id` is given. A contact name is not accepted; use
+`search_contacts` first. Creating a contact for an unknown `to` address needs the
+`contacts:create` right (403 `contacts_create_scope_required`), a contact you cannot access returns 403 `contact_access_denied`, and `from_name` rejects `@ < >` (422 `from_name_invalid_characters`).
 
-Mailbox precedence when both are given: `mailbox_id` takes priority over
-`from_email`. `from_email` must belong to a verified domain — use
-`list_verified_email_domains` to check before sending if unsure.
+With `scheduled_at` (1 minute to 365 days ahead, needs the scheduler plan feature) the
+result is `status: "scheduled"` with `scheduled_at` and `scheduled_send_id`; `message_id`,
+`email_message_id` and `conversation_id` are null. List with `GET /scheduler/sends?channel_type=email`,
+cancel with `DELETE /scheduler/sends/{id}` (scopes `scheduler:read` / `scheduler:write`).
 
-**Parameters:** `to`, `subject`, `body` (required); `cc`, `bcc`,
-`attachments` (each entry EITHER `{id}` OR `{url, filename?}` — see
-`send_message_to_contact` above; note the sender's signature is NOT appended
-when attachments are present), `include_signature`, `from_email`, `from_name`,
-`mailbox_id`, `create_if_not_exists` (optional)
+Conversation: without `conversation_id` a new conversation is created, **closed**
+by default (`open_conversation=false`): not in the open inbox, but in the
+contact's history, and a reply reopens it. `open_conversation=true` creates it
+open. Replying inside an existing thread: prefer `send_reply`.
+
+**Parameters:** one recipient field above; `cc`, `bcc`, `reply_to`, `mailbox_id`
+(omitted: default mailbox; see `list_email_mailboxes`), `from_name` (omitted:
+the mailbox's name; no `@ < >`), `subject` (required unless `email_content_id`),
+`body_text` / `body_html` (or `email_content_id` + `variables`), `attachments`
+(each entry EITHER `{id}` OR `{url, filename?}`, max 20), `include_signature`,
+`conversation_id`, `open_conversation`, `external_id`, `metadata`, `scheduled_at`
+(ISO 8601, send later). The old `body` parameter still works as an alias
+(HTML when it contains tags). `from_email` and `create_if_not_exists` were removed:
+the sender is the mailbox, and a missing contact is created automatically.
+
+**Returns:** `message_id`, `email_message_id`, `conversation_id`,
+`conversation_status`, `conversation_created`, `contact_id`, `contact_created`,
+`to`, `cc`, `bcc`, `cc_contact_ids`, `bcc_contact_ids`, `mailbox_id`,
+`from_email`, `from_name`, `status`.
 
 **Required Scopes:** `messages:create`
 
@@ -411,7 +426,7 @@ folders hold conversation summaries and cannot be searched.
 |------|-------------|--------|
 | `list_channels` | Connected channels with health status | `channels:read` |
 | `list_email_mailboxes` | Email sender identities (mailboxes) | `channels:read` |
-| `list_verified_email_domains` | Domains verified with your email provider(s), for validating `send_email`'s `from_email` | `channels:read` |
+| `list_verified_email_domains` | Domains verified with your email provider(s), for checking which sender domains are verified | `channels:read` |
 | `list_whatsapp_templates` | Approved WhatsApp templates (name, language, body, buttons, header type, carousel flag) with true pagination (`offset`) | `channels:read` |
 | `get_whatsapp_template` | Full detail for one WhatsApp template by ID — carousel cards, quick-reply captions, default header media, parameter format | `channels:read` |
 

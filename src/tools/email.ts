@@ -1,14 +1,15 @@
 /**
  * Email Tools
  *
- * Dedicated tool for sending emails. Emails require different fields than
- * regular messages (subject line, HTML body, CC/BCC), so they get their own tool.
+ * Dedicated tool for sending emails via POST /emails. Email is sent from a
+ * MAILBOX (never a channel), and needs different fields than regular messages
+ * (subject, HTML body, CC/BCC, Reply-To, templates).
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { SendSevenApiClient, ApiClientError } from "../api-client.js";
-import type { ToolContext, Contact, EmailMailbox } from "../types.js";
+import type { ToolContext } from "../types.js";
 import { hasAnyScope, wrapResult, wrapError } from "./helpers.js";
 
 /**
@@ -48,241 +49,120 @@ export function registerEmailTools(server: McpServer, ctx: ToolContext): void {
 
   server.tool(
     "send_email",
-    `Send an email to a contact. Finds the contact by email address or name, resolves the email channel, and sends with proper email fields (subject, body, CC, BCC).
+    `Send ONE email from one of your mailboxes (POST /emails). Email is sent from a MAILBOX, not a channel: there is NO email channel_id, so never pass a channel_id here. Use list_email_mailboxes to find a mailbox_id; if you omit it, the workspace's default mailbox is used.
 
-This is the ONLY tool for sending emails. Do NOT use send_message_to_contact for email — it lacks email-specific fields like subject lines.
+This is the ONLY tool for sending emails. Do NOT use send_message_to_contact for email: it has no subject line and no email fields.
 
-The body supports HTML formatting. For plain text emails, the text will be sent as-is (wrapped in basic HTML).
+RECIPIENT: give exactly ONE of contact_id (the contact's primary email address), contact_method_id (a specific email contact method, to pick a non-primary address) or to (a plain email address; the contact is found by that address or created). With conversation_id the recipient may be omitted (the conversation's contact is used). A contact name is NOT accepted: use search_contacts first and pass contact_id.
+Contact rules: an existing contact you may not access fails with 403 contact_access_denied. An unknown "to" address needs the contacts:create right to create its contact, else 403 contacts_create_scope_required (then use an existing contact_id).
 
-You can optionally specify a custom sender address (from_email) and display name (from_name). The from_email must belong to a verified domain configured in SendSeven — use list_verified_email_domains to check which domains are verified before sending, especially if a previous send failed.
+CONTENT: subject plus body_text, body_html or both (with only body_html, the text part is derived). Or send a saved template with email_content_id (+ variables) instead of a body; then the template's subject is used when subject is omitted. Cannot combine a template with body_text/body_html.
+Other recipients: cc, bcc (arrays of addresses; each is found or created as a contact and the mail shows in its history), reply_to. from_name defaults to the mailbox's display name; "@", "<" and ">" are rejected in it (422 from_name_invalid_characters).
+attachments: each entry is EITHER {"id": "<attachment-id>"} (already uploaded) OR {"url": "https://...", "filename": "invoice.pdf"} (public URL SendSeven downloads server-side). Max 20 attachments, 20 MB in total.
+include_signature appends the sender's signature; only meaningful for a team member's session, API tokens have none.
 
-Recipient resolution: if "to" is a full email address (contains "@"), the email is sent to THAT EXACT address — even if it's a non-primary contact method, or doesn't match the matched contact's primary email. If "to" is a name (no "@"), the email goes to the matched contact's primary email address instead.
+CONVERSATION: without conversation_id a new conversation is created. open_conversation=false (default) creates it CLOSED: it does not show in the open inbox or notify anyone, but the email is in the contact's history and a reply reopens it. open_conversation=true creates it open. With conversation_id the mail is sent threaded inside that email conversation (open_conversation must then be false/omitted). To reply to an existing email thread, prefer send_reply.
 
-You can attach files via the attachments array. Each entry is EITHER {"id": "<attachment-id>"} for a file already uploaded to SendSeven, OR {"url": "https://...", "filename": "invoice.pdf"} for a public URL that SendSeven downloads server-side. Note: when attachments are included, the sender's email signature is NOT appended (the include_signature option applies only to attachment-free emails).
+YOUR REFERENCES: external_id (your own id, max 255 chars) and metadata (key/value object, max 4 KB) are stored on the message and returned in message webhooks.
+scheduled_at (ISO 8601 datetime, optional) sends later instead of now: it must be 1 minute to 365 days ahead and needs the scheduler plan feature. The result then has status "scheduled" with scheduled_at and scheduled_send_id, and message_id, email_message_id and conversation_id are null (nothing exists until it is sent). A scheduled email can be listed with GET /scheduler/sends?channel_type=email and cancelled with DELETE /scheduler/sends/{id} (scopes scheduler:read / scheduler:write).
 
-If the account has multiple email mailboxes configured and the user hasn't specified which to use, this tool will return the list of available mailboxes so you can ask which one to send from. The default mailbox is indicated.
-
-Mailbox precedence when both are given: mailbox_id takes priority over from_email (from_email is then ignored for mailbox selection, but still used as a display override if it doesn't match any configured mailbox). Prefer mailbox_id for reliable mailbox selection; use from_email alone only for a one-off display sender that isn't tied to a configured mailbox.
+Without scheduled_at the email is QUEUED (status "queued"); delivery is reported later via the message status / email.sent / message.failed webhooks. It is billed like any outbound message. There is NO duplicate-send suppression: retrying a call sends again.
 
 Examples:
-- "Email john@example.com: Subject: Meeting Tomorrow, Body: Hi John, just a reminder about our meeting."
-- "Send an email to Lisa with subject 'Invoice #123' and attach the PDF" → to="Lisa", subject="Invoice #123", attachments=[{"url": "https://.../invoice-123.pdf"}]
-- "Email support@acme.com about their open ticket, CC sarah@acme.com"
-- "Email from sales@ourcompany.com to john@example.com about the new pricing"`,
+- "Email john@example.com: Meeting tomorrow" -> to="john@example.com", subject="Meeting tomorrow", body_text="Hi John, ..."
+- "Send the invoice PDF to this contact" -> contact_id="...", subject="Invoice #123", body_html="<p>...</p>", attachments=[{"url": "https://.../invoice-123.pdf"}]
+- "Send from our sales mailbox, cc sarah@acme.com" -> mailbox_id="...", cc=["sarah@acme.com"]`,
     {
-      to: z.string().describe("Recipient email address or contact name"),
-      subject: z.string().describe("Email subject line"),
-      body: z.string().describe("Email body content. Supports HTML tags for formatting. Plain text is also accepted."),
-      cc: z.array(z.string()).optional().describe("CC email addresses"),
-      bcc: z.array(z.string()).optional().describe("BCC email addresses"),
-      attachments: z.array(attachmentInputSchema).optional().describe('Files to attach. Each entry is EITHER {"id": "<attachment-id>"} (already uploaded) OR {"url": "https://...", "filename?": "..."} (public URL, downloaded server-side).'),
-      include_signature: z.boolean().optional().describe("Include the sender's email signature (default: true). Ignored when attachments are provided."),
-      from_email: z.string().email().optional().describe("Custom sender email address. Must be from a verified domain. If not specified, uses the default support email."),
-      from_name: z.string().optional().describe("Custom sender display name. If not specified, uses the default."),
-      mailbox_id: z.string().optional().describe("Email mailbox ID to send from. Use list_email_mailboxes to see available mailboxes. If not specified, uses the default mailbox."),
-      create_if_not_exists: z.boolean().optional().describe("Create contact if not found (default: true)"),
+      contact_id: z.string().optional().describe("Send to this contact's primary email address. Use search_contacts to find it. Give only one of contact_id, contact_method_id, to."),
+      contact_method_id: z.string().optional().describe("Send to this exact email contact method (pick a non-primary address). Must be an email method."),
+      to: z.string().email().optional().describe("Plain recipient email address. The contact is found by it or created (needs contacts:create). Not a name."),
+      cc: z.array(z.string().email()).max(50).optional().describe("Cc addresses (max 50)"),
+      bcc: z.array(z.string().email()).max(50).optional().describe("Bcc addresses (max 50)"),
+      reply_to: z.string().email().optional().describe("Reply-To address. Omitted: replies go to the sending mailbox."),
+      mailbox_id: z.string().optional().describe("Mailbox to send from (list_email_mailboxes). Omitted: the default mailbox. NOT a channel_id."),
+      from_name: z.string().max(255).optional().describe("Sender display name. Omitted: the mailbox's display name. '@', '<' and '>' are not allowed."),
+      subject: z.string().max(998).optional().describe("Subject line. Required unless email_content_id is given."),
+      body_text: z.string().optional().describe("Plain-text body"),
+      body_html: z.string().optional().describe("HTML body"),
+      body: z.string().optional().describe("Deprecated alias kept for older callers: treated as body_html when it contains HTML tags, else as body_text. Prefer body_text / body_html."),
+      email_content_id: z.string().optional().describe("Saved email template to send instead of a body"),
+      variables: z.record(z.unknown()).optional().describe("Template variable values for email_content_id"),
+      attachments: z.array(attachmentInputSchema).max(20).optional().describe('Files to attach. Each entry is EITHER {"id": "<attachment-id>"} (already uploaded) OR {"url": "https://...", "filename?": "..."} (public URL, downloaded server-side).'),
+      include_signature: z.boolean().optional().describe("Append the sender's email signature (default false). Only for a team member's session."),
+      conversation_id: z.string().optional().describe("Send inside this existing email conversation (threaded). Omitted: a new conversation is created."),
+      open_conversation: z.boolean().optional().describe("Only without conversation_id. false (default): the new conversation is created closed. true: created open."),
+      external_id: z.string().max(255).optional().describe("Your own reference (e.g. an order id), returned in message webhooks"),
+      metadata: z.record(z.unknown()).optional().describe("Your own key/value data (max 4 KB as JSON), returned in message webhooks"),
+      scheduled_at: z.string().optional().describe("ISO 8601 datetime to send later (e.g. 2026-12-24T09:00:00Z), 1 minute to 365 days ahead; needs the scheduler plan feature. Omitted: send now."),
     },
     { title: "Send Email", readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async (params) => {
       const client = new SendSevenApiClient(ctx.apiUrl, ctx.accessToken, ctx.tokenRefresher, ctx.scopes);
       try {
-        const identifier = params.to.trim();
-        const isEmailAddress = identifier.includes("@");
-        // Explicit destination override: only forwarded when "to" is itself a
-        // full email address. A plain name never sets this, so the backend
-        // falls back to the resolved contact's primary email (unchanged
-        // behavior for name-based lookups).
-        const toEmail = isEmailAddress ? identifier : undefined;
-
-        // Step 1: Find or create the contact
-        let contact: Contact | undefined;
-
-        const contacts = await client.searchContacts({ search: identifier, page_size: 5 });
-
-        if (contacts.items.length > 0) {
-          contact = contacts.items[0];
-        } else if (params.create_if_not_exists !== false) {
-          contact = await client.createContact({
-            email: isEmailAddress ? identifier : undefined,
-            name: !isEmailAddress ? identifier : undefined,
-          });
-        } else {
+        const recipients = [params.contact_id, params.contact_method_id, params.to].filter(Boolean);
+        if (recipients.length > 1) {
           return wrapError({
             error: {
-              code: "contact_not_found",
-              message: `No contact found matching '${identifier}'`,
+              code: "multiple_recipients",
+              message: "Give only one of contact_id, contact_method_id or to.",
               recoverable: true,
-              suggestion: "Try searching by email address or name. Or set create_if_not_exists=true to auto-create.",
+              suggestion: "Pick one recipient field and retry.",
+            },
+          });
+        }
+        if (recipients.length === 0 && !params.conversation_id) {
+          return wrapError({
+            error: {
+              code: "recipient_required",
+              message: "No recipient given.",
+              recoverable: true,
+              suggestion: "Pass contact_id (use search_contacts to find it), contact_method_id or an email address in 'to' (or a conversation_id).",
             },
           });
         }
 
-        // Step 2: Find the email channel(s) for this contact — the backend
-        // returns one channel per configured mailbox (AvailableChannelResponse.
-        // email_mailbox), each with its own channel_id ("email_mailbox_{id}").
-        const channelsResponse = await client.getContactAvailableChannels(contact.id);
-        const emailChannels = channelsResponse.channels.filter((ch) => ch.channel_type === "email");
-
-        if (emailChannels.length === 0) {
-          const available = channelsResponse.channels.map((ch) => ch.channel_type).join(", ");
-          return wrapError({
-            error: {
-              code: "no_email_channel",
-              message: `Contact '${contact.name || identifier}' has no email channel available.${available ? ` Available channels: ${available}` : ""}`,
-              recoverable: true,
-              suggestion: contact.email
-                ? "The email integration may not be configured. Check your email channel setup in SendSeven."
-                : "The contact needs an email address. Update the contact with an email first.",
-            },
-          });
+        let bodyHtml = params.body_html;
+        let bodyText = params.body_text;
+        if (params.body && !bodyHtml && !bodyText) {
+          if (/<[a-z][\s\S]*>/i.test(params.body)) bodyHtml = params.body;
+          else bodyText = params.body;
         }
 
-        // Step 2b: Fetch the account's mailbox list — used for the is_default
-        // flag (AvailableChannelResponse.email_mailbox doesn't carry it) and
-        // for the clarification prompt below.
-        let mailboxes: EmailMailbox[] = [];
-        try {
-          mailboxes = await client.listEmailMailboxes();
-        } catch {
-          // Mailbox listing failed — proceed with defaults
-        }
-
-        // Step 2c: Resolve which channel (mailbox) to actually send from.
-        let emailChannel: (typeof emailChannels)[number] | undefined;
-        let sentFromOverride: { email: string; name?: string } | undefined;
-
-        if (params.mailbox_id) {
-          emailChannel = emailChannels.find((ch) => ch.email_mailbox?.id === params.mailbox_id);
-          if (!emailChannel) {
-            return wrapError({
-              error: {
-                code: "mailbox_not_available",
-                message: `Mailbox '${params.mailbox_id}' is not available for this contact.`,
-                recoverable: true,
-                suggestion: "Use list_email_mailboxes to see valid mailbox IDs, then retry with a matching mailbox_id.",
-              },
-            });
-          }
-        } else if (params.from_email) {
-          emailChannel = emailChannels.find((ch) => ch.email_mailbox?.email_address === params.from_email);
-          if (!emailChannel) {
-            // Custom sender address that isn't tied to a configured mailbox —
-            // still send via the default (or first) channel, but report
-            // from_email as the actual sender since that's what recipients see.
-            const defaultMailbox = mailboxes.find((m) => m.is_default);
-            emailChannel =
-              (defaultMailbox && emailChannels.find((ch) => ch.email_mailbox?.id === defaultMailbox.id)) ||
-              emailChannels[0];
-            sentFromOverride = { email: params.from_email, name: params.from_name };
-          }
-        } else if (emailChannels.length > 1) {
-          // Multiple mailboxes and no preference given — ask for clarification
-          // instead of silently guessing which one to send from.
-          const defaultMailbox = mailboxes.find((m) => m.is_default);
-          return wrapResult({
-            action_required: "choose_mailbox",
-            message: `Multiple email mailboxes are configured. Which one should I send from?`,
-            mailboxes: mailboxes.map((m) => ({
-              id: m.id,
-              email: m.email_address,
-              name: m.name,
-              is_default: m.is_default,
-            })),
-            default_mailbox: defaultMailbox
-              ? { id: defaultMailbox.id, email: defaultMailbox.email_address, name: defaultMailbox.name }
-              : undefined,
-            hint: defaultMailbox
-              ? `The default mailbox is "${defaultMailbox.name}" <${defaultMailbox.email_address}>. Call send_email again with mailbox_id="${defaultMailbox.id}" to use it, or pick a different one.`
-              : "Call send_email again with the mailbox_id of your choice.",
-          });
-        } else {
-          const defaultMailbox = mailboxes.find((m) => m.is_default);
-          emailChannel =
-            (defaultMailbox && emailChannels.find((ch) => ch.email_mailbox?.id === defaultMailbox.id)) ||
-            emailChannels[0];
-        }
-
-        // Step 3: Wrap plain text in basic HTML if no HTML tags detected
-        let bodyHtml = params.body;
-        if (!/<[a-z][\s\S]*>/i.test(bodyHtml)) {
-          bodyHtml = params.body
-            .split("\n")
-            .map((line) => (line.trim() === "" ? "<br>" : `<p>${line}</p>`))
-            .join("\n");
-        }
-
-        // Step 4: Resolve any attachments to IDs (public URLs are fetched +
-        // stored server-side first).
         const attachmentIds = await resolveAttachmentIds(client, params.attachments);
 
-        // Step 5: Send. Two paths, because the initiate endpoint has NO
-        // attachment field:
-        //  - No attachments → POST /conversations/initiate (message_type=email).
-        //    `channel_id` is how the backend picks the mailbox (it string-splits
-        //    "email_mailbox_{id}" — see conversation_initiation_service.py), and
-        //    this path applies include_signature.
-        //  - With attachments → open-or-create the email conversation (no send)
-        //    on the resolved channel, then compose-email with attachment_ids.
-        //    compose-email does NOT append the signature.
-        let messageId: string | undefined;
-        let conversationId: string | undefined;
+        const payload: Record<string, unknown> = {
+          contact_id: params.contact_id,
+          contact_method_id: params.contact_method_id,
+          to: params.to,
+          cc: params.cc,
+          bcc: params.bcc,
+          reply_to: params.reply_to,
+          mailbox_id: params.mailbox_id,
+          from_name: params.from_name,
+          subject: params.subject,
+          body_text: bodyText,
+          body_html: bodyHtml,
+          email_content_id: params.email_content_id,
+          variables: params.variables,
+          attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
+          include_signature: params.include_signature,
+          conversation_id: params.conversation_id,
+          open_conversation: params.open_conversation,
+          external_id: params.external_id,
+          metadata: params.metadata,
+          scheduled_at: params.scheduled_at,
+        };
+        for (const k of Object.keys(payload)) if (payload[k] === undefined) delete payload[k];
 
-        if (attachmentIds.length > 0) {
-          const conv = await client.openOrCreateConversation({
-            contact_id: contact.id,
-            channel_id: emailChannel.channel_id,
-          });
-          conversationId = conv.conversation_id;
-          const composed = await client.composeEmail(conversationId, {
-            subject: params.subject,
-            html_body: bodyHtml,
-            cc_emails: params.cc,
-            bcc_emails: params.bcc,
-            attachment_ids: attachmentIds,
-            to_email: toEmail,
-          });
-          messageId = composed.email_message_id;
-        } else {
-          const result = await client.sendEmail({
-            contact_id: contact.id,
-            channel_id: emailChannel.channel_id,
-            subject: params.subject,
-            body_html: bodyHtml,
-            cc: params.cc,
-            bcc: params.bcc,
-            include_signature: params.include_signature,
-            from_email: params.from_email,
-            from_name: params.from_name,
-            to_email: toEmail,
-          });
-          messageId = result.message_id ?? undefined;
-          conversationId = result.conversation_id;
-        }
+        const result = await client.sendEmailV2(payload);
 
-        // Report the mailbox that was actually used to send (resolved in Step 2c).
-        const usedMailbox = emailChannel.email_mailbox;
-        const sentFrom =
-          sentFromOverride ?? (usedMailbox ? { email: usedMailbox.email_address, name: usedMailbox.name } : undefined);
-
-        // The address actually used as the destination: the explicit override
-        // when given, otherwise the resolved contact's primary email.
-        const sentTo = toEmail ?? contact.email ?? undefined;
-
+        const scheduled = result.status === "scheduled";
         return wrapResult({
           success: true,
-          message_id: messageId,
-          conversation_id: conversationId,
-          channel_type: "email",
-          contact: contact.name || contact.email || identifier,
-          sent_to: sentTo,
-          subject: params.subject,
-          sent_from: sentFrom,
-          cc: params.cc?.length ? params.cc : undefined,
-          bcc: params.bcc?.length ? params.bcc : undefined,
-          attachments: attachmentIds.length > 0 ? attachmentIds.length : undefined,
-          hint: sentTo
-            ? `Email sent to ${sentTo} with subject "${params.subject}".`
-            : `Email sent to ${contact.name || identifier} with subject "${params.subject}".`,
+          ...result,
+          hint: scheduled
+            ? `Email scheduled for ${result.scheduled_at ?? params.scheduled_at} from ${result.from_email ?? "your mailbox"} to ${result.to}. Nothing is sent yet (no message_id). Cancel with DELETE /scheduler/sends/${result.scheduled_send_id}.`
+            : `Email queued from ${result.from_email ?? "your mailbox"} to ${result.to}. Delivery is reported asynchronously via the message status.`,
         });
       } catch (err) {
         if (err instanceof ApiClientError) return wrapError(err.toMcpError());

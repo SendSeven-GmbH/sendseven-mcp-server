@@ -6,6 +6,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-18
+
+### Changed
+
+- `send_email` now sends through the new `POST /emails` endpoint. Email is sent from a mailbox, never a channel: the tool has no email `channel_id`. New fields: exactly one recipient of `contact_id`, `contact_method_id` or `to` (a plain address; the contact is found or created), `reply_to`, `body_text` and `body_html`, a saved template via `email_content_id` and `variables`, `conversation_id`, `open_conversation` (new conversations are created closed by default), `external_id`, `metadata` and `scheduled_at`. The result is the API's `EmailSendResult` (queued, with `message_id`, `conversation_id`, `contact_id`, cc/bcc contact ids and the sender). A contact name is no longer accepted in `to`: use `search_contacts` and pass `contact_id`. The old `body` parameter still works as an alias. `from_email` and `create_if_not_exists` were removed (the sender is the mailbox). An unknown `to` address needs the `contacts:create` right (403 `contacts_create_scope_required`), an inaccessible contact returns 403 `contact_access_denied`, and `from_name` rejects `@ < >` (422 `from_name_invalid_characters`). With `scheduled_at` (1 minute to 365 days ahead, needs the scheduler plan feature) the result is `status: "scheduled"` with `scheduled_send_id` and no message or conversation ids; list it with `GET /scheduler/sends?channel_type=email` and cancel it with `DELETE /scheduler/sends/{id}`.
+
 ### Added
 
 - Second endpoint `https://mcp.sendseven.com/mcp/muse` for the Muse connector platform. Same server and OAuth flow as `/mcp`, but `create_and_send_campaign` is not registered (Muse policy: no bulk messaging); the read-only campaign tools and `list_contact_lists` stay. When the OAuth `resource` parameter is `/mcp/muse`, the consent screen shows the Campaigns card as read-only and the `campaigns:create` / `campaigns:send` scopes are not requested. `/mcp` is unchanged.

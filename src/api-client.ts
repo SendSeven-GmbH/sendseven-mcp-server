@@ -30,6 +30,7 @@ import type {
   Note,
   ApiError,
   InitiateConversationResponse,
+  EmailSendResult,
   EmailThreadResponse,
   EmailReplyResponse,
   AvailableChannelsResponse,
@@ -328,6 +329,15 @@ export class SendSevenApiClient {
       message_type: params.message_type || "text",
       content: params.content,
     });
+  }
+
+  /**
+   * Send one email via POST /emails (EmailSendRequest -> EmailSendResult, 201).
+   * Email goes out from a MAILBOX (`mailbox_id`), never a channel. The body is
+   * forwarded as-is; the backend validates it (extra fields are rejected).
+   */
+  async sendEmailV2(payload: Record<string, unknown>): Promise<EmailSendResult> {
+    return this.post("/emails", payload);
   }
 
   /**
