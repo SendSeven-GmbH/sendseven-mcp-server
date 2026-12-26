@@ -9,7 +9,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { ApiClientError } from "../api-client.js";
+import { ApiClientError, pathParam } from "../api-client.js";
 import type { ToolContext } from "../types.js";
 import { hasAnyScope, wrapStructured } from "./helpers.js";
 import { asRecord, can, guard, items, makeClient, nArr, nBool, nNum, nObj, nStr, nn, norm, permissionMissing, str, toolError } from "./builder-common.js";
@@ -120,7 +120,7 @@ ${FLOW_TYPE_RULES}`,
         if (!can(ctx, "flows:write")) return permissionMissing(["flows:write"], "save flows");
         const client = makeClient(ctx);
         let existing: Record<string, unknown> | undefined;
-        if (p.flow_id) existing = asRecord(await client.call("GET", `/flows/${encodeURIComponent(p.flow_id)}`));
+        if (p.flow_id) existing = asRecord(await client.call("GET", `/flows/${pathParam(p.flow_id)}`));
         else if (can(ctx, "flows:read")) {
           existing = items(await client.call("GET", "/flows", { params: { name: p.name, page_size: 100 } })).find((f) => norm(f.name) === norm(p.name));
         }
@@ -138,7 +138,7 @@ ${FLOW_TYPE_RULES}`,
             );
           }
           const updated = asRecord(
-            await client.call("PATCH", `/flows/${encodeURIComponent(String(existing.id))}`, {
+            await client.call("PATCH", `/flows/${pathParam(String(existing.id))}`, {
               body: { version: existing.version, name: p.name, description: p.description, definition: p.definition, revision_summary: p.revision_summary },
             })
           );
@@ -162,7 +162,7 @@ ${FLOW_TYPE_RULES}`,
     async (p) =>
       guard(async () => {
         const client = makeClient(ctx);
-        const id = encodeURIComponent(p.flow_id);
+        const id = pathParam(p.flow_id);
         if (p.confirm !== true) {
           let can_ = null as boolean | null;
           let issues: unknown[] = [];
@@ -208,7 +208,7 @@ action:
       guard(async () => {
         if (!can(ctx, "flows:write")) return permissionMissing(["flows:write"], "test flows");
         const client = makeClient(ctx);
-        const fid = encodeURIComponent(p.flow_id);
+        const fid = pathParam(p.flow_id);
         if (p.action === "start") {
           if (!p.trigger_type) return toolError("missing_parameter", "trigger_type is required.", "Use e.g. incoming_message.");
           const r = asRecord(
@@ -219,7 +219,7 @@ action:
           return wrapStructured({ action: "start", run_id: nn(str(r.run_id)), conversation_id: nn(str(r.conversation_id)), steps: null, result: null, next_step: "Call test_flow action=trace to see what ran, or action=reply to answer a question." });
         }
         if (!p.run_id) return toolError("missing_parameter", "run_id is required.", "Use the run_id from action=start.");
-        const rid = encodeURIComponent(p.run_id);
+        const rid = pathParam(p.run_id);
         if (p.action === "reply") {
           const r = asRecord(await client.call("POST", `/flows/${fid}/test-run/${rid}/inbound`, { body: { text: p.text ?? "" } }));
           return wrapStructured({ action: "reply", run_id: p.run_id, conversation_id: null, steps: null, result: r, next_step: "Call action=trace to see the result." });

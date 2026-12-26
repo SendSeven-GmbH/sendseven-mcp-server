@@ -46,9 +46,9 @@ describe("sendWhatsAppTemplate", () => {
 
   it("URL-encodes template names", async () => {
     mockJson({ success: true, conversation_id: "c1" });
-    await client.sendWhatsAppTemplate("weird name/x", { contact_id: "ct1" });
+    await client.sendWhatsAppTemplate("weird name?x", { contact_id: "ct1" });
     const [url] = mockFetch.mock.calls[0];
-    expect(String(url)).toContain("/whatsapp-templates/weird%20name%2Fx/send");
+    expect(String(url)).toContain("/whatsapp-templates/weird%20name%3Fx/send");
   });
 });
 
@@ -173,10 +173,10 @@ describe("searchContacts tag_id filter", () => {
 describe("getAttachmentSummary", () => {
   it("GETs /attachments/{id}/summary and returns the summary object", async () => {
     mockJson({ status: "ok", kind: "pdf", text: "SUMMARY: x", sections: [], source: "on_demand" });
-    const result = await client.getAttachmentSummary("att/1");
+    const result = await client.getAttachmentSummary("att#1");
     expect(result.status).toBe("ok");
     const [url, init] = mockFetch.mock.calls[0];
-    expect(String(url)).toContain("/attachments/att%2F1/summary");
+    expect(String(url)).toContain("/attachments/att%231/summary");
     expect((init as RequestInit).method).toBe("GET");
   });
 

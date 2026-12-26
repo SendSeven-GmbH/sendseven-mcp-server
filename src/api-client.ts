@@ -41,6 +41,43 @@ import type {
   BotMessageResponse,
 } from "./types.js";
 
+/**
+ * API paths are built from caller-supplied IDs. A raw value such as
+ * "../automation/agents/X/publish?" would retarget the request to another route,
+ * so EVERY interpolated path segment must go through pathParam(). "/" and "\\"
+ * are refused rather than encoded: the API percent-decodes the path before
+ * routing, so "%2F" still splits a segment ("X%2Fclose" reaches /X/close).
+ */
+export function pathParam(value: string | number): string {
+  const str = typeof value === "string" || typeof value === "number" ? String(value) : "";
+  if (str === "" || str === "." || str === ".." || /[\\/]/.test(str)) {
+    throw invalidPath(`Invalid ID ${JSON.stringify(str.slice(0, 80))}: it must be a single ID or name without "/" or "\\", and not "." or "..".`);
+  }
+  try {
+    return encodeURIComponent(str);
+  } catch {
+    throw invalidPath("Invalid ID: it contains characters that cannot be used in a URL.");
+  }
+}
+
+/**
+ * Backstop for a call site that forgot pathParam(), run before the URL is
+ * parsed. Query parameters are always passed separately, so a path never
+ * legitimately contains "?" or "#". The URL parser also reads "\\" as "/",
+ * drops tab/CR/LF and resolves "%2e" dot segments, so those are refused too.
+ */
+export function assertSafeEndpoint(endpoint: string): void {
+  const unsafe =
+    !endpoint.startsWith("/") ||
+    /[\u0000-\u0020\u007f?#\\]|%2f|%5c/i.test(endpoint) ||
+    endpoint.split("/").some((segment) => [".", ".."].includes(segment.replace(/%2e/gi, ".")));
+  if (unsafe) throw invalidPath("Invalid API path: an ID contains characters that are not allowed.");
+}
+
+function invalidPath(message: string): ApiClientError {
+  return new ApiClientError(400, message, "", "invalid_id");
+}
+
 export class SendSevenApiClient {
   private baseUrl: string;
   private accessToken: string;
@@ -79,6 +116,7 @@ export class SendSevenApiClient {
     } = {},
     isRetry = false
   ): Promise<T> {
+    assertSafeEndpoint(path);
     const url = new URL(`${this.baseUrl}${path}`);
 
     if (options.params) {
@@ -241,25 +279,25 @@ export class SendSevenApiClient {
   }
 
   async getConversation(conversationId: string): Promise<Conversation> {
-    return this.get(`/conversations/${conversationId}`);
+    return this.get(`/conversations/${pathParam(conversationId)}`);
   }
 
   async closeConversation(
     conversationId: string,
     options: { notes?: string; summarize?: boolean } = {}
   ): Promise<Conversation> {
-    return this.post(`/conversations/${conversationId}/close`, options);
+    return this.post(`/conversations/${pathParam(conversationId)}/close`, options);
   }
 
   async assignConversation(
     conversationId: string,
     userId: string
   ): Promise<Conversation> {
-    return this.post(`/conversations/${conversationId}/assign/${userId}`);
+    return this.post(`/conversations/${pathParam(conversationId)}/assign/${pathParam(userId)}`);
   }
 
   async reopenConversation(conversationId: string): Promise<Conversation> {
-    return this.post(`/conversations/${conversationId}/reopen`);
+    return this.post(`/conversations/${pathParam(conversationId)}/reopen`);
   }
 
   /**
@@ -271,7 +309,7 @@ export class SendSevenApiClient {
     conversationId: string,
     params: { snoozed_until: string; reopen_on_message?: boolean }
   ): Promise<Conversation> {
-    return this.post(`/conversations/${conversationId}/snooze`, {
+    return this.post(`/conversations/${pathParam(conversationId)}/snooze`, {
       snoozed_until: params.snoozed_until,
       reopen_on_message: params.reopen_on_message ?? true,
     });
@@ -279,7 +317,7 @@ export class SendSevenApiClient {
 
   /** Clear an active snooze, returning the conversation to the Open tab. */
   async unsnoozeConversation(conversationId: string): Promise<Conversation> {
-    return this.delete(`/conversations/${conversationId}/snooze`);
+    return this.delete(`/conversations/${pathParam(conversationId)}/snooze`);
   }
 
   /**
@@ -296,7 +334,7 @@ export class SendSevenApiClient {
       language?: string;
     }
   ): Promise<{ success?: boolean; to_email?: string; [key: string]: unknown }> {
-    return this.post(`/conversations/${conversationId}/email-transcript`, params);
+    return this.post(`/conversations/${pathParam(conversationId)}/email-transcript`, params);
   }
 
   /**
@@ -451,7 +489,7 @@ export class SendSevenApiClient {
    * summary_not_found when no summary exists yet.
    */
   async getAttachmentSummary(attachmentId: string): Promise<AttachmentSummary> {
-    return this.get(`/attachments/${encodeURIComponent(attachmentId)}/summary`);
+    return this.get(`/attachments/${pathParam(attachmentId)}/summary`);
   }
 
   // ─── Messages ───────────────────────────────────────────────────
@@ -528,7 +566,7 @@ export class SendSevenApiClient {
     channelRef: string,
     body: BotMessageCreate
   ): Promise<BotMessageResponse> {
-    return this.post(`/team-chat/bot/channels/${encodeURIComponent(channelRef)}/messages`, body);
+    return this.post(`/team-chat/bot/channels/${pathParam(channelRef)}/messages`, body);
   }
 
   /**
@@ -539,14 +577,14 @@ export class SendSevenApiClient {
     userId: string,
     body: BotMessageCreate
   ): Promise<BotMessageResponse> {
-    return this.post(`/team-chat/bot/users/${encodeURIComponent(userId)}/messages`, body);
+    return this.post(`/team-chat/bot/users/${pathParam(userId)}/messages`, body);
   }
 
   // ─── Email Thread & Reply ───────────────────────────────────────
 
   /** Get the full email thread for a conversation (ordered by date). */
   async getConversationEmailThread(conversationId: string): Promise<EmailThreadResponse> {
-    return this.get(`/email-integrations/conversations/${conversationId}/email-thread`);
+    return this.get(`/email-integrations/conversations/${pathParam(conversationId)}/email-thread`);
   }
 
   /** Send an email reply via the dedicated email reply endpoint. */
@@ -562,7 +600,7 @@ export class SendSevenApiClient {
       attachment_ids?: string[];
     }
   ): Promise<EmailReplyResponse> {
-    return this.post(`/email-integrations/email-messages/${emailMessageId}/reply`, params);
+    return this.post(`/email-integrations/email-messages/${pathParam(emailMessageId)}/reply`, params);
   }
 
   /**
@@ -604,7 +642,7 @@ export class SendSevenApiClient {
     }
   ): Promise<EmailReplyResponse> {
     return this.post(
-      `/email-integrations/conversations/${conversationId}/compose-email`,
+      `/email-integrations/conversations/${pathParam(conversationId)}/compose-email`,
       params
     );
   }
@@ -628,7 +666,7 @@ export class SendSevenApiClient {
   }
 
   async getContact(contactId: string): Promise<Contact> {
-    return this.get(`/contacts/${contactId}`);
+    return this.get(`/contacts/${pathParam(contactId)}`);
   }
 
   async createContact(params: {
@@ -654,13 +692,13 @@ export class SendSevenApiClient {
       owner_user_id?: string | null;
     }
   ): Promise<Contact> {
-    return this.patch(`/contacts/${contactId}`, params);
+    return this.patch(`/contacts/${pathParam(contactId)}`, params);
   }
 
   async getContactAvailableChannels(
     contactId: string
   ): Promise<AvailableChannelsResponse> {
-    return this.get(`/contacts/${contactId}/available-channels`);
+    return this.get(`/contacts/${pathParam(contactId)}/available-channels`);
   }
 
   // ─── Contact Lists ─────────────────────────────────────────────
@@ -712,19 +750,19 @@ export class SendSevenApiClient {
   async sendCampaign(
     campaignId: string
   ): Promise<{ success: boolean; recipient_count: number }> {
-    return this.post(`/campaigns/${campaignId}/send`);
+    return this.post(`/campaigns/${pathParam(campaignId)}/send`);
   }
 
   async getCampaignStatistics(
     campaignId: string
   ): Promise<{ sent_count: number; delivered_count: number; failed_count: number }> {
-    return this.get(`/campaigns/${campaignId}/statistics`);
+    return this.get(`/campaigns/${pathParam(campaignId)}/statistics`);
   }
 
   async estimateCampaignCost(
     campaignId: string
   ): Promise<{ total_cost_eur: number; recipient_count: number; warnings: string[] }> {
-    return this.get(`/campaigns/${campaignId}/estimate-cost`);
+    return this.get(`/campaigns/${pathParam(campaignId)}/estimate-cost`);
   }
 
   // ─── Analytics ──────────────────────────────────────────────────
@@ -745,7 +783,7 @@ export class SendSevenApiClient {
   async getChannelCapabilities(
     channelId: string
   ): Promise<Record<string, boolean>> {
-    return this.get(`/channels/${channelId}/capabilities`);
+    return this.get(`/channels/${pathParam(channelId)}/capabilities`);
   }
 
   async getChannelHealth(): Promise<ChannelHealthResponse> {
@@ -793,28 +831,28 @@ export class SendSevenApiClient {
     conversationId: string,
     tagId: string
   ): Promise<SuccessResponse> {
-    return this.post(`/conversations/${conversationId}/tags/${tagId}`);
+    return this.post(`/conversations/${pathParam(conversationId)}/tags/${pathParam(tagId)}`);
   }
 
   async removeTagFromConversation(
     conversationId: string,
     tagId: string
   ): Promise<SuccessResponse> {
-    return this.delete(`/conversations/${conversationId}/tags/${tagId}`);
+    return this.delete(`/conversations/${pathParam(conversationId)}/tags/${pathParam(tagId)}`);
   }
 
   async addTagToContact(
     contactId: string,
     tagId: string
   ): Promise<SuccessResponse> {
-    return this.post(`/contacts/${contactId}/tags/${tagId}`);
+    return this.post(`/contacts/${pathParam(contactId)}/tags/${pathParam(tagId)}`);
   }
 
   async removeTagFromContact(
     contactId: string,
     tagId: string
   ): Promise<SuccessResponse> {
-    return this.delete(`/contacts/${contactId}/tags/${tagId}`);
+    return this.delete(`/contacts/${pathParam(contactId)}/tags/${pathParam(tagId)}`);
   }
 
   // ─── Notes ──────────────────────────────────────────────────────
@@ -823,14 +861,14 @@ export class SendSevenApiClient {
     conversationId: string,
     content: string
   ): Promise<Note> {
-    return this.post(`/conversations/${conversationId}/notes`, { content });
+    return this.post(`/conversations/${pathParam(conversationId)}/notes`, { content });
   }
 
   async listNotes(
     conversationId: string,
     params: { page?: number; page_size?: number } = {}
   ): Promise<PaginatedResponse<Note>> {
-    return this.get(`/conversations/${conversationId}/notes`, {
+    return this.get(`/conversations/${pathParam(conversationId)}/notes`, {
       page: params.page ?? 1,
       page_size: params.page_size ?? 20,
     });
@@ -852,7 +890,7 @@ export class SendSevenApiClient {
 
   /** Get full details for a single WhatsApp template, including carousel cards and quick-reply buttons. */
   async getWhatsAppTemplate(templateId: string): Promise<WhatsAppTemplate> {
-    return this.get(`/whatsapp-templates/${templateId}`);
+    return this.get(`/whatsapp-templates/${pathParam(templateId)}`);
   }
 
   /**
@@ -883,7 +921,7 @@ export class SendSevenApiClient {
       }>;
     }
   ): Promise<SendTemplateResponse> {
-    return this.post(`/whatsapp-templates/${encodeURIComponent(templateNameOrId)}/send`, params);
+    return this.post(`/whatsapp-templates/${pathParam(templateNameOrId)}/send`, params);
   }
 
   // ─── Team Members ───────────────────────────────────────────────
@@ -942,11 +980,11 @@ export class SendSevenApiClient {
   }
 
   async sendEmailCampaign(campaignId: string): Promise<{ success: boolean }> {
-    return this.post(`/email-campaigns/${campaignId}/send`);
+    return this.post(`/email-campaigns/${pathParam(campaignId)}/send`);
   }
 
   async getEmailCampaignAnalytics(campaignId: string): Promise<Record<string, unknown>> {
-    return this.get(`/email-campaigns/${campaignId}/analytics`);
+    return this.get(`/email-campaigns/${pathParam(campaignId)}/analytics`);
   }
 
   // ─── Webhook Endpoints ───────────────────────────────────────────
@@ -965,7 +1003,7 @@ export class SendSevenApiClient {
   }
 
   async deleteWebhook(webhookId: string): Promise<SuccessResponse> {
-    return this.delete(`/webhook-endpoints/${webhookId}`);
+    return this.delete(`/webhook-endpoints/${pathParam(webhookId)}`);
   }
 }
 

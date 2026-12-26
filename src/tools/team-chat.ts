@@ -20,7 +20,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { SendSevenApiClient, ApiClientError } from "../api-client.js";
+import { SendSevenApiClient, ApiClientError, assertSafeEndpoint } from "../api-client.js";
 import type { ToolContext, BotMessageCreate } from "../types.js";
 import { hasAnyScope, wrapResult, wrapError } from "./helpers.js";
 import { USER_AGENT } from "../version.js";
@@ -89,6 +89,7 @@ async function getTeamChatJson<T>(
   path: string,
   params: Record<string, string | boolean | undefined>
 ): Promise<T> {
+  assertSafeEndpoint(path);
   const url = new URL(`${ctx.apiUrl.replace(/\/+$/, "")}${path}`);
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null) url.searchParams.set(key, String(value));

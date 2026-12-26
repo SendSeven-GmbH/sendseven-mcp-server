@@ -13,7 +13,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { ApiClientError, type SendSevenApiClient } from "../api-client.js";
+import { ApiClientError, type SendSevenApiClient, pathParam } from "../api-client.js";
 import type { ToolContext } from "../types.js";
 import { hasAnyScope, wrapStructured } from "./helpers.js";
 import {
@@ -167,7 +167,7 @@ function draftOut(d: Json, includeDocument = false) {
  * concurrent edit to other fields is safe).
  */
 export async function saveDraft(client: SendSevenApiClient, agentId: string, document: Json, baseRevision?: number): Promise<Json> {
-  const path = `${AGENTS}/${encodeURIComponent(agentId)}/draft`;
+  const path = `${AGENTS}/${pathParam(agentId)}/draft`;
   const readRevision = async () => {
     const r = asRecord(await client.call("GET", `${path}/revision`));
     return typeof r.revision === "number" ? r.revision : undefined;
@@ -262,7 +262,7 @@ export function registerAgentBuilderTools(server: McpServer, ctx: ToolContext): 
       guard(async () => {
         if (!can(ctx, "automation:read")) return permissionMissing(["automation:read"], "read agents");
         const client = makeClient(ctx);
-        const id = encodeURIComponent(p.agent_id);
+        const id = pathParam(p.agent_id);
         const [agent, draft] = await Promise.all([client.call("GET", `${AGENTS}/${id}`), client.call("GET", `${AGENTS}/${id}/draft`)]);
         return wrapStructured({ agent: agentRow({ ...asRecord(agent), ...pick(asRecord(draft), ["publish_state", "has_unpublished_changes"]) }), ...draftOut(asRecord(draft), true) });
       })
@@ -408,7 +408,7 @@ When the turn hands off to the team (outcome handoff), "handoff" shows what the 
         guard(async () => {
           if (!can(ctx, "automation:update")) return permissionMissing(["automation:update"], "test agents");
           const r = asRecord(
-            await makeClient(ctx).call("POST", `${AGENTS}/${encodeURIComponent(p.agent_id)}/test`, {
+            await makeClient(ctx).call("POST", `${AGENTS}/${pathParam(p.agent_id)}/test`, {
               body: compact({ message: p.message, history: p.history, state: p.state, skill_slug: p.skill_slug, channel_type: p.channel_type, config: p.config ?? "draft", choice: p.choice, form_response: p.form_response }),
             })
           );
@@ -447,7 +447,7 @@ When the turn hands off to the team (outcome handoff), "handoff" shows what the 
     async (p) =>
       guard(async () => {
         if (!can(ctx, "automation:read")) return permissionMissing(["automation:read"], "read agent readiness");
-        const r = asRecord(await makeClient(ctx).call("GET", `${AGENTS}/${encodeURIComponent(p.agent_id)}/readiness`));
+        const r = asRecord(await makeClient(ctx).call("GET", `${AGENTS}/${pathParam(p.agent_id)}/readiness`));
         const pub = asRecord(r.publish);
         return wrapStructured({
           ready: typeof r.ready === "boolean" ? r.ready : null, live: typeof r.live === "boolean" ? r.live : null,
@@ -481,7 +481,7 @@ Optionally set activate=true to also switch the agent on (is_active). An agent o
     async (p) =>
       guard(async () => {
         const client = makeClient(ctx);
-        const id = encodeURIComponent(p.agent_id);
+        const id = pathParam(p.agent_id);
         if (p.confirm !== true) {
           let blockers: unknown[] = [];
           let next: unknown[] = [];
@@ -542,11 +542,11 @@ Attaching to a channel lets the agent reply to real customers on it as soon as t
           return toolError("missing_parameter", "Give channel_ids and/or widget_ids.", "Use list_channels to find channel ids.");
         }
         const client = makeClient(ctx);
-        const agent = asRecord(await client.call("GET", `${AGENTS}/${encodeURIComponent(p.agent_id)}`));
+        const agent = asRecord(await client.call("GET", `${AGENTS}/${pathParam(p.agent_id)}`));
         const botId = str(agent.bot_id);
         if (!botId) return toolError("not_found", "The agent has no bot record.", "Check the agent id with list_agents.");
         const want = (a?: string[]) => [...(a ?? [])].sort().join(",");
-        const rules = items(await client.call("GET", `/automation/bots/${encodeURIComponent(botId)}/rules`));
+        const rules = items(await client.call("GET", `/automation/bots/${pathParam(botId)}/rules`));
         const same = rules.find((r) => want(r.channel_ids as string[] | undefined) === want(p.channel_ids) && want(r.widget_ids as string[] | undefined) === want(p.widget_ids));
         const state = {
           agent_is_active: typeof agent.is_active === "boolean" ? agent.is_active : null,
@@ -559,7 +559,7 @@ Attaching to a channel lets the agent reply to real customers on it as soon as t
           return wrapStructured({ rule_id: nn(str(same.id)), channel_ids: (same.channel_ids as unknown[]) ?? [], widget_ids: (same.widget_ids as unknown[]) ?? [], already_existed: true, ...state, note });
         }
         const rule = asRecord(
-          await client.call("POST", `/automation/bots/${encodeURIComponent(botId)}/rules`, {
+          await client.call("POST", `/automation/bots/${pathParam(botId)}/rules`, {
             body: compact({
               channel_ids: p.channel_ids, widget_ids: p.widget_ids, priority: p.priority ?? 100,
               is_active: true, requires_no_agents_online: p.requires_no_agents_online,
@@ -628,7 +628,7 @@ Fields:
         let existing: Json | undefined;
         if (p.skill_id) {
           if (!can(ctx, "automation:read")) return permissionMissing(["automation:read"], "read skills");
-          existing = asRecord(await client.call("GET", `/automation/skills/${encodeURIComponent(p.skill_id)}`));
+          existing = asRecord(await client.call("GET", `/automation/skills/${pathParam(p.skill_id)}`));
         } else {
           const slug = p.slug ?? (p.title ? slugify(p.title) : undefined);
           if (slug && can(ctx, "automation:read")) {
@@ -646,7 +646,7 @@ Fields:
           if (Object.keys(content).length === 0) {
             return wrapStructured({ skill: skillOut(existing), action: "unchanged", version_created: false });
           }
-          const updated = asRecord(await client.call("PATCH", `/automation/skills/${encodeURIComponent(String(existing.id))}`, { body: content }));
+          const updated = asRecord(await client.call("PATCH", `/automation/skills/${pathParam(String(existing.id))}`, { body: content }));
           const after = typeof updated.current_version === "number" ? updated.current_version : null;
           return wrapStructured({ skill: skillOut(updated), action: before !== null && after === before ? "unchanged" : "updated", version_created: before !== null && after !== null && after > before });
         }
@@ -680,7 +680,7 @@ action: list (needs skill_id) | restore (needs skill_id and version_id from list
     async (p) =>
       guard(async () => {
         const client = makeClient(ctx);
-        const id = encodeURIComponent(p.skill_id);
+        const id = pathParam(p.skill_id);
         if (p.action === "list") {
           if (!can(ctx, "automation:read")) return permissionMissing(["automation:read"], "read skills");
           const vs = items(await client.call("GET", `/automation/skills/${id}/versions`, { params: { page_size: 50 } }));
@@ -695,7 +695,7 @@ action: list (needs skill_id) | restore (needs skill_id and version_id from list
         }
         if (!can(ctx, "automation:update")) return permissionMissing(["automation:update"], "restore skill versions");
         if (!p.version_id) return toolError("missing_parameter", "version_id is required to restore.", "Use action=list to find it.");
-        const s = asRecord(await client.call("POST", `/automation/skills/${id}/versions/${encodeURIComponent(p.version_id)}/restore`));
+        const s = asRecord(await client.call("POST", `/automation/skills/${id}/versions/${pathParam(p.version_id)}/restore`));
         return wrapStructured({ action: "restore", versions: [], skill: skillOut(s) });
       })
   );

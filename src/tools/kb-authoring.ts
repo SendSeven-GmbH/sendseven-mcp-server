@@ -8,7 +8,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { ApiClientError } from "../api-client.js";
+import { ApiClientError, pathParam } from "../api-client.js";
 import type { ToolContext } from "../types.js";
 import { hasAnyScope, wrapStructured } from "./helpers.js";
 import {
@@ -139,7 +139,7 @@ Write clear, self-contained markdown: one topic per document, headings, short pa
           (!p.folder_id || d.folder_id === p.folder_id));
         if (existing) {
           if (!can(ctx, "knowledge_base:update")) return permissionMissing(["knowledge_base:update"], "replace an existing document's text");
-          const res = asRecord(await client.call("PUT", `/knowledge-base/documents/${encodeURIComponent(String(existing.id))}/raw`, { body: { content: p.markdown } }));
+          const res = asRecord(await client.call("PUT", `/knowledge-base/documents/${pathParam(String(existing.id))}/raw`, { body: { content: p.markdown } }));
           return wrapStructured({
             id: nn(str(res.id) ?? str(existing.id)), title: nn(str(res.title) ?? str(existing.title)),
             status: nn(str(res.status)), folder_id: nn(str(res.folder_id) ?? str(existing.folder_id)), action: "replaced",
@@ -221,7 +221,7 @@ action:
           });
         }
         if (!p.job_id) return need("job_id");
-        const id = encodeURIComponent(p.job_id);
+        const id = pathParam(p.job_id);
         if (p.action === "status") {
           const r = asRecord(await client.call("GET", `/knowledge-base/documents/crawl/${id}/status`));
           const done = r.status === "completed";

@@ -6,6 +6,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- Fixed a path traversal through ID arguments. IDs passed to tools were placed into API request paths unencoded, so a value such as `../flows/<id>/publish?` could turn a call like `tag_contact` into a different API request (for example publishing an agent or flow without its `confirm=true` step), within the permissions of the connection. Every path segment is now validated and URL-encoded, IDs that are empty, `.`, `..` or contain `/` or `\` are rejected with an `invalid_id` tool error, and unsafe paths are refused before any request is made. Reported by kta1kri (https://github.com/kta1kri). Thank you!
+
 ## [1.11.0] - 2026-12-18
 
 ### Changed

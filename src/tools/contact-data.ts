@@ -3,6 +3,7 @@
  * Tags reuse the existing create_tag / list_tags tools.
  */
 
+import { pathParam } from "../api-client.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ToolContext } from "../types.js";
@@ -89,7 +90,7 @@ For select/multiselect give options.`,
           if (!can(ctx, "custom_fields:update")) return permissionMissing(["custom_fields:update"], "update custom fields");
           if (!p.field_id) return toolError("missing_parameter", "field_id is required to update a field.", "Use action=list to find the id.");
           const updated = asRecord(
-            await client.call("PUT", `/custom-fields/${encodeURIComponent(p.field_id)}`, {
+            await client.call("PUT", `/custom-fields/${pathParam(p.field_id)}`, {
               body: { name: p.name, description: p.description, options: p.options, ai_access: p.ai_access, ai_hint: p.ai_hint },
             })
           );
@@ -158,7 +159,7 @@ action:
           for (const cid of p.contact_ids) {
             try {
               if (p.action === "add_members") {
-                await client.call("POST", `/lists/${encodeURIComponent(p.list_id)}/members`, {
+                await client.call("POST", `/lists/${pathParam(p.list_id)}/members`, {
                   body: {
                     contact_id: cid,
                     channel_type: p.channel_type,
@@ -167,7 +168,7 @@ action:
                   },
                 });
               } else {
-                await client.call("DELETE", `/lists/${encodeURIComponent(p.list_id)}/members/${encodeURIComponent(cid)}`, {
+                await client.call("DELETE", `/lists/${pathParam(p.list_id)}/members/${pathParam(cid)}`, {
                   params: { channel_type: p.channel_type },
                 });
               }
